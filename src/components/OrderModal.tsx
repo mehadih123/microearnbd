@@ -123,6 +123,7 @@ export const OrderModal: React.FC<OrderModalProps> = ({
         productId: product.id,
         productTitle: `${product.title} (${quantity}টি${isFashion ? ` - ${selectedColor}, সাইজ ${selectedSize}` : ''})`,
         productImage: product.image,
+        quantity,
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
         customerAddress: customerAddress.trim(),
@@ -581,6 +582,10 @@ export const OrderModal: React.FC<OrderModalProps> = ({
                     <div><strong>প্রাপক:</strong> {customerName} ({customerPhone})</div>
                     <div><strong>ঠিকানা:</strong> {customerAddress}</div>
                   </div>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-300/80 dark:border-amber-700/60 text-[11px] leading-relaxed text-amber-900 dark:text-amber-100">
+                  <strong>ডেলিভারি ও রিটার্ন শর্ত:</strong> কাস্টমার পণ্য গ্রহণ না করলে ডেলিভারি চার্জ পরিশোধ করে পণ্যটি রিটার্ন করতে হবে; কাস্টমার পরিশোধ না করলে অর্ডারকারী রিসেলারকে ডেলিভারি চার্জ বহন করতে হবে।
                 </div>
 
                 <div className="flex gap-2">

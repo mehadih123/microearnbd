@@ -54,25 +54,27 @@ import {
   deleteFirestoreProduct,
   incrementFirestoreUserCoins,
   convertFirestoreUserCoins,
-  updateFirestoreUserBalance,
-  accrueFirestoreEscrowBalance,
+  atomicSpinBalanceUpdate,
   adminToggleFirestoreUserBlock,
-  adminAdjustFirestoreUserBalances,
-  createFirestoreOrder,
-  adminUpdateFirestoreOrder,
-  createFirestoreWithdrawal,
-  adminResolveFirestoreWithdrawal,
+  createFirestoreOrderAtomic,
+  adminShipOrderAtomic,
+  adminApproveEscrowOrderAtomic,
+  adminCancelOrderAtomic,
+  submitAtomicWithdrawal,
+  adminResolveWithdrawalAtomic,
   createFirestoreMicroJob,
   adminUpdateFirestoreJobStatus,
   adminDeleteFirestoreJob,
   adminDeleteAllFirestoreJobs,
   createFirestoreTaskProof,
-  adminUpdateFirestoreProofStatus,
+  adminApproveTaskProofAtomic,
+  adminRejectTaskProofAtomic,
   adminArchiveFirestoreProof,
   createFirestoreFeedback,
   adminReplyFirestoreFeedback,
   createFirestoreSupportMessage,
   adminUpdateSupportMessageStatus,
+  adminArchiveSupportMessage,
   adminDeleteSupportMessage,
   createFirestoreTransaction,
   getAdminPinFromFirestore,
@@ -262,8 +264,19 @@ export default function App() {
     }
   }, []);
 
+  const reportSnapshotError = useCallback(
+    (error: unknown, operationType: OperationType, path: string) => {
+      if (isOfflineOrUnavailableError(error)) {
+        console.warn(`Firestore listener temporarily unavailable (${path}):`, error);
+        return;
+      }
+      handleFirestoreError(error, operationType, path);
+    },
+    []
+  );
+
   // =========================================================================
-  // 1. GLOBAL REAL-TIME STOREFRONT LISTENERS (Products & Active Micro-Jobs)
+  // 1. GLOBAL REAL-TIME STOREFRONT LISTENERS (Products & Ads Config)
   // =========================================================================
   useEffect(() => {
     const productsQuery = query(collection(db, 'products'), where('status', '==', 'published'));
@@ -294,9 +307,25 @@ export default function App() {
         setProducts(liveProducts);
       },
       error => {
-        handleFirestoreError(error, OperationType.LIST, 'products');
+        reportSnapshotError(error, OperationType.LIST, 'products');
       }
     );
+
+    const unsubAds = subscribeAdsConfig(nextConfig => {
+      setAdsConfig(nextConfig);
+    });
+
+    return () => {
+      unsubProducts();
+      unsubAds();
+    };
+  }, [reportSnapshotError]);
+
+  // Public Active Micro-Jobs Listener (superseded by Admin All-Jobs listener when admin is signed in)
+  useEffect(() => {
+    if (!authReady || isAuthorizedAdminEmail) {
+      return;
+    }
 
     const activeJobsQuery = query(collection(db, 'jobs'), where('status', '==', 'active'));
     const unsubJobs = onSnapshot(
@@ -332,20 +361,14 @@ export default function App() {
         setJobs(liveJobs);
       },
       error => {
-        handleFirestoreError(error, OperationType.LIST, 'jobs');
+        reportSnapshotError(error, OperationType.LIST, 'jobs');
       }
     );
 
-    const unsubAds = subscribeAdsConfig(nextConfig => {
-      setAdsConfig(nextConfig);
-    });
-
     return () => {
-      unsubProducts();
       unsubJobs();
-      unsubAds();
     };
-  }, []);
+  }, [authReady, isAuthorizedAdminEmail, reportSnapshotError]);
 
   // =========================================================================
   // 2. FIREBASE AUTHENTICATION LISTENER, REDIRECT RECOVERY & PROFILE SYNC
@@ -558,8 +581,7 @@ export default function App() {
     }
 
     const uid = auth.currentUser.uid;
-    const isBootstrappedAdmin =
-      (auth.currentUser.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    const isBootstrappedAdmin = isAuthorizedAdminUser(auth.currentUser);
 
     const unsubscribers: Array<() => void> = [];
 
@@ -600,7 +622,7 @@ export default function App() {
         );
       },
       error => {
-        handleFirestoreError(error, OperationType.GET, `users/${uid}`);
+        reportSnapshotError(error, OperationType.GET, `users/${uid}`);
       }
     );
     unsubscribers.push(unsubMyProfile);
@@ -655,7 +677,10 @@ export default function App() {
                 name: (data.name as string) || 'Member',
                 phone,
                 email,
-                role: (data.role as 'user' | 'admin') || 'user',
+                role:
+                  email.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+                    ? 'admin'
+                    : 'user',
                 balance: Number(data.balance || 0),
                 pendingEscrowBalance: Number(data.pendingEscrowBalance || 0),
                 coins: Number(data.coins || 0),
@@ -678,7 +703,7 @@ export default function App() {
           }
         },
         error => {
-          handleFirestoreError(error, OperationType.LIST, 'users');
+          reportSnapshotError(error, OperationType.LIST, 'users');
         }
       );
       unsubscribers.push(unsubAllUsers);
@@ -719,7 +744,7 @@ export default function App() {
           );
         },
         error => {
-          handleFirestoreError(error, OperationType.LIST, 'jobs');
+          reportSnapshotError(error, OperationType.LIST, 'jobs');
         }
       );
       unsubscribers.push(unsubAllJobs);
@@ -729,27 +754,27 @@ export default function App() {
         onSnapshot(
           collection(db, 'orders'),
           snap => setOrders(snap.docs.map(d => d.data() as Order)),
-          err => handleFirestoreError(err, OperationType.LIST, 'orders')
+          err => reportSnapshotError(err, OperationType.LIST, 'orders')
         ),
         onSnapshot(
           collection(db, 'withdrawals'),
           snap => setWithdrawals(snap.docs.map(d => d.data() as WithdrawalRequest)),
-          err => handleFirestoreError(err, OperationType.LIST, 'withdrawals')
+          err => reportSnapshotError(err, OperationType.LIST, 'withdrawals')
         ),
         onSnapshot(
           collection(db, 'proofs'),
           snap => setProofs(snap.docs.map(d => d.data() as TaskProofSubmission)),
-          err => handleFirestoreError(err, OperationType.LIST, 'proofs')
+          err => reportSnapshotError(err, OperationType.LIST, 'proofs')
         ),
         onSnapshot(
           collection(db, 'feedbacks'),
           snap => setFeedbacks(snap.docs.map(d => d.data() as FeedbackItem)),
-          err => handleFirestoreError(err, OperationType.LIST, 'feedbacks')
+          err => reportSnapshotError(err, OperationType.LIST, 'feedbacks')
         ),
         onSnapshot(
           collection(db, 'transactions'),
           snap => setTransactions(snap.docs.map(d => d.data() as Transaction)),
-          err => handleFirestoreError(err, OperationType.LIST, 'transactions')
+          err => reportSnapshotError(err, OperationType.LIST, 'transactions')
         ),
         onSnapshot(
           collection(db, 'supportMessages'),
@@ -766,6 +791,8 @@ export default function App() {
                 subject: (data.subject as string) || 'সরাসরি সাপোর্ট মেসেজ',
                 message: (data.message as string) || '',
                 status: (data.status as SupportMessageItem['status']) || 'new',
+                archived: Boolean(data.archived),
+                archivedAt: (data.archivedAt as string) || undefined,
                 date: (data.date as string) || 'আজ',
                 createdAtMs
               };
@@ -773,7 +800,7 @@ export default function App() {
             list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
             setSupportMessages(list);
           },
-          err => handleFirestoreError(err, OperationType.LIST, 'supportMessages')
+          err => reportSnapshotError(err, OperationType.LIST, 'supportMessages')
         )
       );
     } else {
@@ -782,27 +809,27 @@ export default function App() {
         onSnapshot(
           query(collection(db, 'orders'), where('userId', '==', uid)),
           snap => setOrders(snap.docs.map(d => d.data() as Order)),
-          err => handleFirestoreError(err, OperationType.LIST, 'orders')
+          err => reportSnapshotError(err, OperationType.LIST, 'orders')
         ),
         onSnapshot(
           query(collection(db, 'withdrawals'), where('userId', '==', uid)),
           snap => setWithdrawals(snap.docs.map(d => d.data() as WithdrawalRequest)),
-          err => handleFirestoreError(err, OperationType.LIST, 'withdrawals')
+          err => reportSnapshotError(err, OperationType.LIST, 'withdrawals')
         ),
         onSnapshot(
           query(collection(db, 'proofs'), where('workerId', '==', uid)),
           snap => setProofs(snap.docs.map(d => d.data() as TaskProofSubmission)),
-          err => handleFirestoreError(err, OperationType.LIST, 'proofs')
+          err => reportSnapshotError(err, OperationType.LIST, 'proofs')
         ),
         onSnapshot(
           query(collection(db, 'feedbacks'), where('userId', '==', uid)),
           snap => setFeedbacks(snap.docs.map(d => d.data() as FeedbackItem)),
-          err => handleFirestoreError(err, OperationType.LIST, 'feedbacks')
+          err => reportSnapshotError(err, OperationType.LIST, 'feedbacks')
         ),
         onSnapshot(
           query(collection(db, 'transactions'), where('userId', '==', uid)),
           snap => setTransactions(snap.docs.map(d => d.data() as Transaction)),
-          err => handleFirestoreError(err, OperationType.LIST, 'transactions')
+          err => reportSnapshotError(err, OperationType.LIST, 'transactions')
         )
       );
     }
@@ -810,7 +837,7 @@ export default function App() {
     return () => {
       unsubscribers.forEach(fn => fn());
     };
-  }, [authReady, currentUser?.id, showToast]);
+  }, [authReady, currentUser?.id, showToast, reportSnapshotError]);
 
   // Dynamic Quiz API Fetcher
   const handleFetchQuizQuestions = useCallback(
@@ -875,7 +902,11 @@ export default function App() {
 
     const handleHash = () => {
       if (window.location.hash === '#admin' || window.location.hash === '#taskvault-admin') {
-        if (!isAuthorizedAdminEmail) return;
+        if (!isAuthorizedAdminEmail) {
+          setSecretAdminModalOpen(false);
+          setAdminDashboardModalOpen(false);
+          return;
+        }
         setSecretAdminModalOpen(true);
         playSound('click');
       }
@@ -1068,59 +1099,65 @@ export default function App() {
 
   const handleWithdrawSuccess = async (tx: Transaction, req: WithdrawalRequest) => {
     if (!currentUser || !auth.currentUser) return;
-    const nextBal = Math.max(0, Number((balance - tx.amount).toFixed(2)));
-    await updateFirestoreUserBalance(auth.currentUser.uid, nextBal);
-    await createFirestoreWithdrawal({ ...req, userId: auth.currentUser.uid });
-    await createFirestoreTransaction(tx, auth.currentUser.uid);
+    try {
+      await submitAtomicWithdrawal({ ...req, userId: auth.currentUser.uid }, tx);
 
-    setNotifications(prev => [
-      {
-        id: 'notif-' + Date.now(),
-        title: 'উত্তোলন রিকোয়েস্ট সফল!',
-        message: `আপনার ${tx.method} নম্বরে ৳${tx.amount} পাঠানোর আবেদন গৃহীত হয়েছে। TrxID: ${tx.trxId}`,
-        time: 'এইমাত্র',
-        type: 'withdrawal',
-        read: false
-      },
-      ...prev
-    ]);
+      setNotifications(prev => [
+        {
+          id: 'notif-' + Date.now(),
+          title: 'উত্তোলন রিকোয়েস্ট সফল!',
+          message: `আপনার ${tx.method} নম্বরে ৳${tx.amount} পাঠানোর আবেদন গৃহীত হয়েছে। TrxID: ${tx.trxId}`,
+          time: 'এইমাত্র',
+          type: 'withdrawal',
+          read: false
+        },
+        ...prev
+      ]);
 
-    showToast(`উত্তোলন রিকোয়েস্ট জমা হয়েছে! ৳${tx.amount} প্রসেসিং হচ্ছে।`);
+      showToast(`উত্তোলন রিকোয়েস্ট জমা হয়েছে! ৳${tx.amount} প্রসেসিং হচ্ছে।`);
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'উত্তোলন রিকোয়েস্ট সম্পন্ন করা যায়নি! ব্যালেন্স ও তথ্য যাচাই করুন।';
+      showToast(msg);
+    }
   };
 
   const handleApproveWithdrawal = async (withdrawalId: string) => {
     const targetWdr = withdrawals.find(w => w.id === withdrawalId);
-    if (!targetWdr) return;
-    const trxId = targetWdr.trxId || 'BK' + Math.random().toString(36).substring(2, 9).toUpperCase();
-    await adminResolveFirestoreWithdrawal(withdrawalId, 'approved', { trxId });
-    showToast(`উইথড্র রিকোয়েস্ট #${withdrawalId} সফলভাবে অনুমোদন করা হয়েছে!`);
+    if (!targetWdr || targetWdr.status !== 'pending') return;
+    try {
+      const trxId = targetWdr.trxId || 'BK' + Math.random().toString(36).substring(2, 9).toUpperCase();
+      await adminResolveWithdrawalAtomic(withdrawalId, 'approved', { trxId });
+      showToast(`উইথড্র রিকোয়েস্ট #${withdrawalId} সফলভাবে অনুমোদন করা হয়েছে!`);
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'উইথড্র রিকোয়েস্ট অনুমোদন করতে সমস্যা হয়েছে!';
+      showToast(msg);
+    }
   };
 
   const handleRejectWithdrawal = async (withdrawalId: string, reason: string) => {
     const targetWdr = withdrawals.find(w => w.id === withdrawalId);
-    if (!targetWdr || targetWdr.status === 'rejected') return;
+    if (!targetWdr || targetWdr.status !== 'pending') return;
 
-    await adminResolveFirestoreWithdrawal(withdrawalId, 'rejected', { rejectReason: reason });
-
-    const targetUser = users.find(u => u.id === targetWdr.userId);
-    if (targetUser) {
-      const refundedBalance = Number(((targetUser.balance || 0) + targetWdr.amount).toFixed(2));
-      await adminAdjustFirestoreUserBalances(targetUser.id, { balance: refundedBalance });
+    try {
+      const { amount } = await adminResolveWithdrawalAtomic(withdrawalId, 'rejected', {
+        rejectReason: reason
+      });
+      showToast(
+        `উইথড্রয়াল #${withdrawalId} বাতিল হয়েছে এবং ৳${amount} ইউজারের ব্যালেন্সে রিফান্ড করা হয়েছে!`
+      );
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'উইথড্রয়াল বাতিল/রিফান্ড করতে সমস্যা হয়েছে!';
+      showToast(msg);
     }
-
-    const refundTx: Transaction = {
-      id: 'TX-REFUND-' + Math.floor(1000 + Math.random() * 9000),
-      type: 'withdrawal_refund',
-      title: `বাতিলকৃত উইথড্র রিফান্ড: ৳${targetWdr.amount} ফেরত`,
-      amount: targetWdr.amount,
-      date: 'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
-      status: 'completed',
-      method: targetWdr.method
-    };
-    await createFirestoreTransaction(refundTx, targetWdr.userId);
-    showToast(
-      `উইথড্রয়াল #${withdrawalId} বাতিল হয়েছে এবং ৳${targetWdr.amount} ইউজারের ব্যালেন্সে রিফান্ড করা হয়েছে!`
-    );
   };
 
   const handleSubmitOrder = async (newOrder: Order) => {
@@ -1131,62 +1168,86 @@ export default function App() {
       return;
     }
 
-    await createFirestoreOrder(newOrder, auth.currentUser.uid);
-    await accrueFirestoreEscrowBalance(
-      auth.currentUser.uid,
-      pendingEscrowBalance + newOrder.commission
-    );
-
-    const newTx: Transaction = {
-      id: 'TX-' + Math.floor(100000 + Math.random() * 900000),
-      type: 'resell_commission',
-      title: `${newOrder.productTitle} বিক্রির লাভ (এস্ক্রো সুরক্ষায়)`,
-      amount: newOrder.commission,
-      date: 'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
-      status: 'pending'
-    };
-    await createFirestoreTransaction(newTx, auth.currentUser.uid);
-
-    showToast(`অর্ডার বুকিং সফল! কমিশন ৳${newOrder.commission} পেন্ডিং এস্ক্রোতে যুক্ত হয়েছে।`);
+    try {
+      const { verifiedCommission } = await createFirestoreOrderAtomic(newOrder, auth.currentUser.uid);
+      showToast(
+        `অর্ডার বুকিং সফল! পার্সেল কুরিয়ারে পাঠানোর পর ৳${verifiedCommission} কমিশন এস্ক্রোতে যুক্ত হবে।`
+      );
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'অর্ডার বুকিং সম্পন্ন করা যায়নি! পুনরায় চেষ্টা করুন।';
+      showToast(msg);
+    }
   };
 
   const handleApproveEscrowOrder = async (orderId: string) => {
-    const targetOrder = orders.find(o => o.id === orderId) as
-      | (Order & { userId?: string })
-      | undefined;
-    if (!targetOrder || targetOrder.escrowReleased) return;
-
-    await adminUpdateFirestoreOrder(orderId, {
-      status: 'delivered_paid',
-      escrowReleased: true
-    });
-
-    if (targetOrder.userId) {
-      const reseller = users.find(u => u.id === targetOrder.userId);
-      if (reseller) {
-        await adminAdjustFirestoreUserBalances(reseller.id, {
-          balance: Number(((reseller.balance || 0) + targetOrder.commission).toFixed(2)),
-          pendingEscrowBalance: Math.max(0, (reseller.pendingEscrowBalance || 0) - targetOrder.commission)
-        });
-      }
-
-      const releaseTx: Transaction = {
-        id: 'TX-REL-' + Math.floor(1000 + Math.random() * 9000),
-        type: 'resell_commission',
-        title: `অর্ডার #${orderId} ডেলিভার্ড: এস্ক্রো কমিশন রিলিজ`,
-        amount: targetOrder.commission,
-        date: 'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
-        status: 'completed'
-      };
-      await createFirestoreTransaction(releaseTx, targetOrder.userId);
+    const targetOrder = orders.find(o => o.id === orderId);
+    if (!targetOrder || targetOrder.escrowReleased || targetOrder.status === 'delivered_paid' || targetOrder.status === 'cancelled') {
+      showToast('এই অর্ডারের কমিশন ইতিমধ্যে রিলিজ বা বাতিল করা হয়েছে!');
+      return;
     }
 
-    showToast(`অর্ডার #${orderId} ডেলিভার্ড! ৳${targetOrder.commission} উত্তোলনযোগ্য ব্যালেন্সে যোগ হয়েছে!`);
+    try {
+      const { releaseAmt } = await adminApproveEscrowOrderAtomic(orderId);
+      playSound('success');
+      showToast(
+        `অর্ডার #${orderId} ডেলিভার্ড! ৳${releaseAmt} শুধুমাত্র এই অর্ডারের রিসেলারের উত্তোলনযোগ্য ব্যালেন্সে যোগ হয়েছে!`
+      );
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'এস্ক্রো কমিশন রিলিজ করতে সমস্যা হয়েছে!';
+      showToast(msg);
+    }
+  };
+
+  const handleCancelOrder = async (orderId: string) => {
+    const targetOrder = orders.find(o => o.id === orderId);
+    if (!targetOrder || targetOrder.status === 'delivered_paid' || targetOrder.status === 'cancelled') {
+      showToast('ডেলিভার্ড বা ইতিমধ্যে বাতিলকৃত অর্ডার পরিবর্তন করা যাবে না!');
+      return;
+    }
+
+    try {
+      const { voidedEscrowAmt } = await adminCancelOrderAtomic(orderId);
+      playSound('error');
+      showToast(
+        voidedEscrowAmt > 0
+          ? `অর্ডার #${orderId} বাতিল ও আর্কাইভড! পেন্ডিং এস্ক্রো ৳${voidedEscrowAmt} বাতিল হয়েছে (উত্তোলনযোগ্য ব্যালেন্সে ৳০ যোগ)।`
+          : `অর্ডার #${orderId} বাতিল ও আর্কাইভ করা হয়েছে!`
+      );
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'অর্ডার বাতিল করতে সমস্যা হয়েছে!';
+      showToast(msg);
+    }
   };
 
   const handleUpdateOrderStatus = async (orderId: string, status: Order['status']) => {
-    await adminUpdateFirestoreOrder(orderId, { status });
-    showToast(`অর্ডার #${orderId} এর স্ট্যাটাস আপডেট হয়েছে!`);
+    try {
+      if (status === 'shipped') {
+        const { escrowAmt } = await adminShipOrderAtomic(orderId);
+        playSound('success');
+        showToast(
+          `অর্ডার #${orderId} কুরিয়ারে পাঠানো হয়েছে ও ৳${escrowAmt} এস্ক্রোতে সুরক্ষিত হয়েছে!`
+        );
+      } else if (status === 'delivered_paid') {
+        await handleApproveEscrowOrder(orderId);
+      } else if (status === 'cancelled') {
+        await handleCancelOrder(orderId);
+      }
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'অর্ডার স্ট্যাটাস আপডেট করতে সমস্যা হয়েছে!';
+      showToast(msg);
+    }
   };
 
   const handleSubmitUserJob = async (job: MicroJob) => {
@@ -1265,52 +1326,67 @@ export default function App() {
       return;
     }
 
-    const newProof: TaskProofSubmission = {
-      id: 'prf-' + Date.now(),
-      jobId: job.id,
-      jobTitle: job.title,
-      workerId: auth.currentUser.uid,
-      workerName: currentUser.name,
-      workerPhone: currentUser.phone || currentUser.email || 'N/A',
-      reward: job.reward,
-      proofText: proof,
-      submittedAt: 'এইমাত্র',
-      status: 'pending'
-    };
-    await createFirestoreTaskProof(newProof, auth.currentUser.uid);
-    showToast('আপনার কাজের প্রুফ জমা হয়েছে! এডমিন যাচাইয়ের পর রিওয়ার্ড যোগ হবে।');
+    try {
+      const newProof: TaskProofSubmission = {
+        id: 'prf-' + Date.now(),
+        jobId: job.id,
+        jobTitle: job.title,
+        workerId: auth.currentUser.uid,
+        submitterUserId: auth.currentUser.uid,
+        workerName: currentUser.name,
+        workerPhone: currentUser.phone || currentUser.email || 'N/A',
+        reward: job.reward,
+        proofText: proof,
+        submittedAt: 'এইমাত্র',
+        status: 'pending'
+      };
+      const { verifiedReward } = await createFirestoreTaskProof(newProof, auth.currentUser.uid);
+      showToast(`আপনার কাজের প্রুফ জমা হয়েছে! এডমিন যাচাইয়ের পর ৳${verifiedReward} রিওয়ার্ড যোগ হবে।`);
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'প্রুফ জমা দিতে সমস্যা হয়েছে!';
+      showToast(msg);
+    }
   };
 
   const handleApproveProof = async (proofId: string) => {
     const prf = proofs.find(p => p.id === proofId);
-    if (!prf || prf.status === 'approved') return;
-
-    await adminUpdateFirestoreProofStatus(proofId, 'approved');
-
-    if (prf.workerId) {
-      const worker = users.find(u => u.id === prf.workerId);
-      if (worker) {
-        await adminAdjustFirestoreUserBalances(worker.id, {
-          balance: Number(((worker.balance || 0) + prf.reward).toFixed(2))
-        });
-      }
-      const tx: Transaction = {
-        id: 'TX-PRF-' + Math.floor(1000 + Math.random() * 9000),
-        type: 'micro_job',
-        title: `প্রুফ অনুমোদিত: ${prf.jobTitle}`,
-        amount: prf.reward,
-        date: 'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
-        status: 'completed'
-      };
-      await createFirestoreTransaction(tx, prf.workerId);
+    if (!prf || prf.status !== 'pending' || prf.payoutTransactionId) {
+      showToast('এই টাস্ক প্রুফটি ইতিমধ্যে অনুমোদিত বা প্রসেস করা হয়েছে!');
+      return;
     }
 
-    showToast(`প্রমাণ অনুমোদিত! ৳${prf.reward} ওয়ার্কার ওয়ালেটে পেইড`);
+    try {
+      const { verifiedReward } = await adminApproveTaskProofAtomic(proofId);
+      playSound('success');
+      showToast(`প্রমাণ অনুমোদিত ও আর্কাইভড! ৳${verifiedReward} শুধুমাত্র সাবমিটকারীর ওয়ালেটে পেইড হয়েছে।`);
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'প্রুফ অনুমোদন ও পেআউট সম্পন্ন করতে সমস্যা হয়েছে!';
+      showToast(msg);
+    }
   };
 
   const handleRejectProof = async (proofId: string) => {
-    await adminUpdateFirestoreProofStatus(proofId, 'rejected');
-    showToast('প্রমাণটি প্রত্যাখ্যান করা হয়েছে');
+    const prf = proofs.find(p => p.id === proofId);
+    if (!prf || prf.status !== 'pending') {
+      showToast('শুধুমাত্র পেন্ডিং প্রুফ প্রত্যাখ্যান করা যাবে!');
+      return;
+    }
+    try {
+      await adminRejectTaskProofAtomic(proofId);
+      showToast('প্রমাণটি প্রত্যাখ্যান করা হয়েছে');
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'প্রুফ প্রত্যাখ্যান করতে সমস্যা হয়েছে!';
+      showToast(msg);
+    }
   };
 
   const handleArchiveProof = async (proofId: string, archived = true) => {
@@ -1362,6 +1438,18 @@ export default function App() {
     );
   };
 
+  const handleArchiveSupportMessage = async (
+    messageId: string,
+    archived = true
+  ) => {
+    await adminArchiveSupportMessage(messageId, archived);
+    showToast(
+      archived
+        ? 'সাপোর্ট মেসেজটি আর্কাইভে সংরক্ষণ করা হয়েছে!'
+        : 'সাপোর্ট মেসেজটি আর্কাইভ থেকে ইনবক্সে ফিরিয়ে আনা হয়েছে!'
+    );
+  };
+
   const handleDeleteSupportMessage = async (messageId: string) => {
     await adminDeleteSupportMessage(messageId);
     showToast('সাপোর্ট মেসেজটি স্থায়ীভাবে ডিলিট করা হয়েছে।');
@@ -1370,7 +1458,15 @@ export default function App() {
   // +50 COINS PER MATH / QUIZ / CAPTCHA & INSTANT 1,000 COINS -> ৳1.00 BDT CONVERSION
   const awardTaskCoins = async (coinsWon: number) => {
     if (auth.currentUser && currentUser) {
-      await incrementFirestoreUserCoins(auth.currentUser.uid, coins);
+      try {
+        await incrementFirestoreUserCoins(auth.currentUser.uid);
+      } catch (err: unknown) {
+        playSound('error');
+        const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+          ? err.message
+          : 'কয়েন যোগ করতে সমস্যা হয়েছে!';
+        showToast(msg);
+      }
     } else {
       setGuestCoins(prev => prev + coinsWon);
       setCoins(prev => prev + coinsWon);
@@ -1394,19 +1490,15 @@ export default function App() {
 
     isConvertingCoinsRef.current = true;
     try {
-      await convertFirestoreUserCoins(auth.currentUser.uid, coins, balance);
-
-      const newTx: Transaction = {
-        id: 'TX-CNV-' + Math.floor(100000 + Math.random() * 900000),
-        type: 'quiz_reward',
-        title: 'কয়েন কনভার্ট (১,০০০ কয়েন = ৳১.০০ BDT)',
-        amount: 1,
-        date: 'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
-        status: 'completed'
-      };
-      await createFirestoreTransaction(newTx, auth.currentUser.uid);
+      await convertFirestoreUserCoins(auth.currentUser.uid);
       playSound('coin');
       showToast('অভিনন্দন! ১,০০০ কয়েন কেটে ৳১.০০ BDT মূল ওয়ালেটে যুক্ত হয়েছে!');
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'কয়েন কনভার্ট করতে সমস্যা হয়েছে!';
+      showToast(msg);
     } finally {
       isConvertingCoinsRef.current = false;
     }
@@ -1420,22 +1512,14 @@ export default function App() {
       return;
     }
 
-    const nextBal = Math.max(0, Number((balance - entryCost + prizeWon).toFixed(2)));
-    await updateFirestoreUserBalance(auth.currentUser.uid, nextBal);
-
-    if (prizeWon > 0 || entryCost > 0) {
-      const newTx: Transaction = {
-        id: 'TX-SPIN-' + Math.floor(100000 + Math.random() * 900000),
-        type: 'spin_game',
-        title:
-          prizeWon > 0
-            ? `স্পিন & উইন পুরস্কার জয় (+৳${prizeWon})`
-            : `স্পিন প্যাক ক্রয় (-৳${entryCost})`,
-        amount: prizeWon > 0 ? prizeWon : entryCost,
-        date: 'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
-        status: 'completed'
-      };
-      await createFirestoreTransaction(newTx, auth.currentUser.uid);
+    try {
+      await atomicSpinBalanceUpdate(auth.currentUser.uid, entryCost, prizeWon);
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'স্পিন লেনদেন সম্পন্ন করা যায়নি!';
+      showToast(msg);
     }
   };
 
@@ -1799,6 +1883,7 @@ export default function App() {
           orders={orders}
           onApproveEscrowOrder={handleApproveEscrowOrder}
           onUpdateOrderStatus={handleUpdateOrderStatus}
+          onCancelOrder={handleCancelOrder}
           jobs={jobs}
           onApproveUserJob={handleApproveUserJob}
           onRejectUserJob={handleRejectUserJob}
@@ -1813,6 +1898,7 @@ export default function App() {
           onReplyFeedback={handleReplyFeedback}
           supportMessages={supportMessages}
           onUpdateSupportMessageStatus={handleUpdateSupportMessageStatus}
+          onArchiveSupportMessage={handleArchiveSupportMessage}
           onDeleteSupportMessage={handleDeleteSupportMessage}
           products={products}
           onAddProduct={handleAddProduct}

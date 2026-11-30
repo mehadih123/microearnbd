@@ -40,10 +40,13 @@ service cloud.firestore {
 
     // Zero-DB-read check for bootstrapped master admin (safe inside list and write rules)
     function isBootstrappedAdmin() {
-      return isVerifiedUser() && (
-        request.auth.token.email == 'mdmehadih181@gmail.com' ||
-        request.auth.token.email.matches('(?i)^mdmehadih181@gmail\\.com$')
-      );
+      return isVerifiedUser()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && (
+          request.auth.token.email == 'mdmehadih181@gmail.com' ||
+          request.auth.token.email.matches('(?i)^mdmehadih181@gmail\\.com$')
+        );
     }
 
     // Strict Admin check locked exclusively to verified bootstrapped admin email
@@ -71,7 +74,7 @@ service cloud.firestore {
           'uid', 'name', 'role', 'balance', 'pendingEscrowBalance',
           'coins', 'memberTier', 'isBlocked', 'blockReason', 'blockedAt',
           'joinedDate', 'referralCode', 'referredBy', 'referralsCount', 'referralEarnings',
-          'createdAt', 'updatedAt'
+          'lastGiftClaimCode', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
@@ -88,6 +91,7 @@ service cloud.firestore {
         && (!('referredBy' in data) || data.referredBy == null || (data.referredBy is string && data.referredBy.size() <= 64))
         && (!('referralsCount' in data) || ((data.referralsCount is int || data.referralsCount is number) && data.referralsCount >= 0))
         && (!('referralEarnings' in data) || (data.referralEarnings is number && data.referralEarnings >= 0))
+        && (!('lastGiftClaimCode' in data) || isValidId(data.lastGiftClaimCode))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -182,16 +186,20 @@ service cloud.firestore {
           'resellerName', 'date', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'userId', 'productId', 'productTitle', 'productImage',
-          'customerName', 'customerPhone', 'customerAddress', 'cityType',
-          'sellingPrice', 'commission', 'status', 'escrowReleased',
-          'resellerName', 'date', 'createdAt', 'updatedAt'
+          'id', 'userId', 'resellerUserId', 'ownerUserId', 'productId', 'productTitle', 'productImage',
+          'quantity', 'customerName', 'customerPhone', 'customerAddress', 'cityType',
+          'sellingPrice', 'commission', 'status', 'escrowPlaced', 'escrowAmount',
+          'escrowReleased', 'escrowCancelled', 'archived', 'archivedAt', 'releasedBy',
+          'payoutTransactionId', 'resellerName', 'date', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.userId)
+        && (!('resellerUserId' in data) || isValidId(data.resellerUserId))
+        && (!('ownerUserId' in data) || isValidId(data.ownerUserId))
         && isValidId(data.productId)
         && data.productTitle is string && data.productTitle.size() >= 1 && data.productTitle.size() <= 300
         && data.productImage is string && data.productImage.size() >= 1 && data.productImage.size() <= 180000
+        && (!('quantity' in data) || (data.quantity is int && data.quantity >= 1 && data.quantity <= 50))
         && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
         && data.customerPhone is string && data.customerPhone.size() >= 6 && data.customerPhone.size() <= 20
         && data.customerAddress is string && data.customerAddress.size() >= 4 && data.customerAddress.size() <= 400
@@ -199,7 +207,14 @@ service cloud.firestore {
         && data.sellingPrice is number && data.sellingPrice >= 1 && data.sellingPrice <= 10000000
         && data.commission is number && data.commission >= 0 && data.commission <= 1000000
         && data.status is string && data.status.size() <= 24 && data.status in ['pending_courier', 'shipped', 'delivered_paid', 'cancelled']
+        && (!('escrowPlaced' in data) || data.escrowPlaced is bool)
+        && (!('escrowAmount' in data) || (data.escrowAmount is number && data.escrowAmount >= 0 && data.escrowAmount <= 1000000))
         && data.escrowReleased is bool
+        && (!('escrowCancelled' in data) || data.escrowCancelled is bool)
+        && (!('archived' in data) || data.archived is bool)
+        && (!('archivedAt' in data) || (data.archivedAt is string && data.archivedAt.size() <= 80))
+        && (!('releasedBy' in data) || isValidId(data.releasedBy))
+        && (!('payoutTransactionId' in data) || isValidId(data.payoutTransactionId))
         && data.resellerName is string && data.resellerName.size() >= 1 && data.resellerName.size() <= 100
         && data.date is string && data.date.size() >= 1 && data.date.size() <= 80
         && data.createdAt is timestamp
@@ -240,14 +255,16 @@ service cloud.firestore {
           'status', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'jobId', 'jobTitle', 'workerId', 'workerName',
+          'id', 'jobId', 'jobTitle', 'workerId', 'submitterUserId', 'workerName',
           'workerPhone', 'reward', 'proofText', 'submittedAt',
-          'status', 'archived', 'archivedAt', 'createdAt', 'updatedAt'
+          'status', 'archived', 'archivedAt', 'approvedBy', 'payoutTransactionId',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.jobId)
         && data.jobTitle is string && data.jobTitle.size() >= 1 && data.jobTitle.size() <= 240
         && isValidId(data.workerId)
+        && (!('submitterUserId' in data) || isValidId(data.submitterUserId))
         && data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 100
         && data.workerPhone is string && data.workerPhone.size() >= 1 && data.workerPhone.size() <= 20
         && data.reward is number && data.reward >= 1 && data.reward <= 100000
@@ -256,6 +273,8 @@ service cloud.firestore {
         && data.status is string && data.status.size() <= 20 && data.status in ['pending', 'approved', 'rejected']
         && (!('archived' in data) || data.archived is bool)
         && (!('archivedAt' in data) || (data.archivedAt is string && data.archivedAt.size() <= 80))
+        && (!('approvedBy' in data) || isValidId(data.approvedBy))
+        && (!('payoutTransactionId' in data) || isValidId(data.payoutTransactionId))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -312,7 +331,7 @@ service cloud.firestore {
 
     function isValidGiftCode(data) {
       return data.keys().hasAll(['id', 'code', 'type', 'amount', 'description', 'timesUsed', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'code', 'type', 'amount', 'description', 'maxUses', 'timesUsed', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'code', 'type', 'amount', 'description', 'maxUses', 'timesUsed', 'active', 'expiresAt', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.code is string && data.code.size() >= 2 && data.code.size() <= 32
         && data.type is string && data.type in ['coins', 'balance']
@@ -321,8 +340,20 @@ service cloud.firestore {
         && (!('maxUses' in data) || (data.maxUses is int && data.maxUses >= 1))
         && data.timesUsed is int && data.timesUsed >= 0
         && data.active is bool
+        && (!('expiresAt' in data) || data.expiresAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidGiftCodeClaim(data) {
+      return data.keys().hasAll(['id', 'code', 'userId', 'rewardType', 'rewardAmount', 'claimedAt'])
+        && data.keys().hasOnly(['id', 'code', 'userId', 'rewardType', 'rewardAmount', 'claimedAt'])
+        && isValidId(data.id)
+        && isValidId(data.code)
+        && isValidId(data.userId)
+        && data.rewardType is string && data.rewardType in ['coins', 'balance']
+        && data.rewardAmount is number && data.rewardAmount >= 1 && data.rewardAmount <= 100000
+        && data.claimedAt is timestamp;
     }
 
     function isValidAdminSetting(data) {
@@ -341,7 +372,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'userId', 'userName', 'contact', 'subject', 'message',
-          'status', 'date', 'createdAt', 'updatedAt'
+          'status', 'archived', 'archivedAt', 'date', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && (!('userId' in data) || isValidId(data.userId))
@@ -350,6 +381,8 @@ service cloud.firestore {
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
         && data.status is string && data.status.size() <= 16 && data.status in ['new', 'read', 'resolved']
+        && (!('archived' in data) || data.archived is bool)
+        && (!('archivedAt' in data) || (data.archivedAt is string && data.archivedAt.size() <= 80))
         && data.date is string && data.date.size() >= 1 && data.date.size() <= 80
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -505,17 +538,12 @@ service cloud.firestore {
             && incoming().coins == existing().coins - 1000
             && incoming().balance == existing().balance + 1)
           ||
-          // Action 4: Owner Resell Order Escrow Commission Accrual
-          (isOwner(userId) && existing().isBlocked == false
-            && incoming().diff(existing()).affectedKeys().hasOnly(['pendingEscrowBalance', 'updatedAt'])
-            && incoming().pendingEscrowBalance > existing().pendingEscrowBalance
-            && incoming().pendingEscrowBalance <= existing().pendingEscrowBalance + 50000)
-          ||
-          // Action 5: Owner Withdrawal or Spin Purchase Balance Deduction
+          // Action 4: Owner Withdrawal or Spin Purchase Balance Deduction (self escrow accrual removed; escrow is admin-managed per shipped order)
           (isOwner(userId) && existing().isBlocked == false
             && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'updatedAt'])
             && incoming().balance < existing().balance
-            && incoming().balance >= 0)
+            && incoming().balance >= 0
+            && incoming().balance >= existing().balance - 500000)
           ||
           // Action 6: Owner Spin-to-Win Exact Prize Credit (+5, +10, +15, +20)
           (isOwner(userId) && existing().isBlocked == false
@@ -536,17 +564,38 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['referralsCount', 'updatedAt'])
             && incoming().referralsCount >= existing().referralsCount)
           ||
-          // Action 9: Owner Gift Code & Bonus Coin Credit (up to +100,000 coins)
+          // Action 9: Owner Atomic Gift Code Coin Credit (verified against gift_codes & claims atomically)
           (isOwner(userId) && existing().isBlocked == false
-            && incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'updatedAt'])
-            && incoming().coins > existing().coins
-            && incoming().coins <= existing().coins + 100000)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'lastGiftClaimCode', 'updatedAt'])
+            && 'lastGiftClaimCode' in incoming()
+            && isValidId(incoming().lastGiftClaimCode)
+            && !exists(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)/claims/$(userId))
+            && existsAfter(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)/claims/$(userId))
+            && get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data.active == true
+            && get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data.type == 'coins'
+            && (!('maxUses' in get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data)
+                || get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data.timesUsed
+                   < get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data.maxUses)
+            && (!('expiresAt' in get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data)
+                || get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data.expiresAt > request.time)
+            && incoming().coins == existing().coins + int(get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data.amount))
           ||
-          // Action 10: Owner Gift Code Cash Balance Credit (up to +100,000 BDT)
+          // Action 10: Owner Atomic Gift Code Cash Balance Credit (verified against gift_codes & claims atomically)
           (isOwner(userId) && existing().isBlocked == false
-            && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastGiftClaimCode', 'updatedAt'])
+            && 'lastGiftClaimCode' in incoming()
+            && isValidId(incoming().lastGiftClaimCode)
+            && !exists(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)/claims/$(userId))
+            && existsAfter(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)/claims/$(userId))
+            && get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data.active == true
+            && get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data.type == 'balance'
+            && (!('maxUses' in get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data)
+                || get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data.timesUsed
+                   < get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data.maxUses)
+            && (!('expiresAt' in get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data)
+                || get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data.expiresAt > request.time)
             && incoming().balance > existing().balance
-            && incoming().balance <= existing().balance + 100000)
+            && incoming().balance <= existing().balance + get(/databases/$(database)/documents/gift_codes/$(incoming().lastGiftClaimCode)).data.amount + 0.01)
         );
 
       // Allow verified owner to delete their own account (unless admin) or admin cleanup
@@ -655,13 +704,15 @@ service cloud.firestore {
           isAdmin() ||
           (incoming().status == 'pending_admin_approval'
             && incoming().completedSlots == 0
-            && exists(/databases/$(database)/documents/users/$(request.auth.uid)))
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBlocked == false)
         );
 
       allow update: if isVerifiedUser()
         && isValidId(jobId)
         && isValidMicroJob(incoming())
-        && (existing().status != 'rejected' || isAdmin())
+        && incoming().completedSlots <= incoming().totalSlots
+        && (existing().status != 'rejected' || incoming().status == 'rejected')
         && incoming().id == existing().id
         && incoming().authorId == existing().authorId
         && incoming().createdAt == existing().createdAt
@@ -675,10 +726,15 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // COLLECTION 5: /orders/{orderId} (Reseller Orders & Escrow)
+    // COLLECTION 5: /orders/{orderId} (Reseller Orders & Smart Escrow)
     // =========================================================================
     match /orders/{orderId} {
-      allow get: if isSignedIn() && isValidId(orderId) && (existing().userId == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(orderId) && (
+        existing().userId == request.auth.uid ||
+        ('resellerUserId' in existing() && existing().resellerUserId == request.auth.uid) ||
+        ('ownerUserId' in existing() && existing().ownerUserId == request.auth.uid) ||
+        isAdmin()
+      );
       allow list: if isSignedIn() && (
         isBootstrappedAdmin() ||
         existing().userId == request.auth.uid
@@ -689,24 +745,57 @@ service cloud.firestore {
         && isValidOrder(incoming())
         && incoming().id == orderId
         && incoming().userId == request.auth.uid
+        && 'resellerUserId' in incoming() && incoming().resellerUserId == request.auth.uid
+        && 'ownerUserId' in incoming() && incoming().ownerUserId == request.auth.uid
         && incoming().status == 'pending_courier'
         && incoming().escrowReleased == false
+        && (!('escrowPlaced' in incoming()) || incoming().escrowPlaced == false)
+        && (!('escrowCancelled' in incoming()) || incoming().escrowCancelled == false)
+        && (!('archived' in incoming()) || incoming().archived == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && exists(/databases/$(database)/documents/products/$(incoming().productId));
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBlocked == false
+        && exists(/databases/$(database)/documents/products/$(incoming().productId))
+        && get(/databases/$(database)/documents/products/$(incoming().productId)).data.status == 'published'
+        && incoming().sellingPrice >= get(/databases/$(database)/documents/products/$(incoming().productId)).data.customerPrice * (('quantity' in incoming()) ? incoming().quantity : 1) - 0.01
+        && incoming().commission <= (get(/databases/$(database)/documents/products/$(incoming().productId)).data.commission * (('quantity' in incoming()) ? incoming().quantity : 1)) + (incoming().sellingPrice - (get(/databases/$(database)/documents/products/$(incoming().productId)).data.customerPrice * (('quantity' in incoming()) ? incoming().quantity : 1))) + 0.01;
 
       allow update: if isVerifiedUser()
         && isValidId(orderId)
         && isValidOrder(incoming())
-        && (!(existing().status in ['delivered_paid', 'cancelled']) || isAdmin())
         && incoming().id == existing().id
         && incoming().userId == existing().userId
+        && (!('resellerUserId' in existing()) || incoming().resellerUserId == existing().resellerUserId)
+        && (!('ownerUserId' in existing()) || incoming().ownerUserId == existing().ownerUserId)
         && incoming().productId == existing().productId
+        && incoming().sellingPrice == existing().sellingPrice
+        && incoming().commission == existing().commission
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'escrowReleased', 'updatedAt']);
+        && (
+          // Terminal lock: delivered_paid / cancelled / already released / already cancelled cannot re-trigger escrow payout
+          ((existing().status in ['delivered_paid', 'cancelled']
+              || existing().escrowReleased == true
+              || ('escrowCancelled' in existing() && existing().escrowCancelled == true))
+            && incoming().status == existing().status
+            && incoming().escrowReleased == existing().escrowReleased
+            && (!('escrowPlaced' in existing()) || incoming().escrowPlaced == existing().escrowPlaced)
+            && (!('escrowCancelled' in existing()) || incoming().escrowCancelled == existing().escrowCancelled)
+            && (!('payoutTransactionId' in existing()) || incoming().payoutTransactionId == existing().payoutTransactionId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'archivedAt', 'updatedAt']))
+          ||
+          // Active lifecycle transition (pending_courier -> shipped/delivered_paid/cancelled, shipped -> delivered_paid/cancelled)
+          (existing().status in ['pending_courier', 'shipped']
+            && existing().escrowReleased == false
+            && (!('escrowCancelled' in existing()) || existing().escrowCancelled == false)
+            && incoming().status in ['shipped', 'delivered_paid', 'cancelled']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'escrowPlaced', 'escrowAmount', 'escrowReleased', 'escrowCancelled',
+              'archived', 'archivedAt', 'releasedBy', 'payoutTransactionId', 'updatedAt'
+            ]))
+        );
 
       allow delete: if false;
     }
@@ -729,12 +818,19 @@ service cloud.firestore {
         && incoming().status == 'pending'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBlocked == false
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance >= incoming().amount
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance
+            <= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance - incoming().amount + 0.01
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance
+            >= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance - incoming().amount - 0.01;
 
       allow update: if isVerifiedUser()
         && isValidId(withdrawalId)
         && isValidWithdrawal(incoming())
-        && (existing().status == 'pending' || isAdmin())
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
         && incoming().id == existing().id
         && incoming().userId == existing().userId
         && incoming().amount == existing().amount
@@ -750,7 +846,11 @@ service cloud.firestore {
     // COLLECTION 7: /proofs/{proofId} (Worker Proof Submissions)
     // =========================================================================
     match /proofs/{proofId} {
-      allow get: if isSignedIn() && isValidId(proofId) && (existing().workerId == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(proofId) && (
+        existing().workerId == request.auth.uid ||
+        ('submitterUserId' in existing() && existing().submitterUserId == request.auth.uid) ||
+        isAdmin()
+      );
       allow list: if isSignedIn() && (
         isBootstrappedAdmin() ||
         existing().workerId == request.auth.uid
@@ -761,23 +861,43 @@ service cloud.firestore {
         && isValidTaskProof(incoming())
         && incoming().id == proofId
         && incoming().workerId == request.auth.uid
+        && 'submitterUserId' in incoming() && incoming().submitterUserId == request.auth.uid
         && incoming().status == 'pending'
+        && (!('archived' in incoming()) || incoming().archived == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && exists(/databases/$(database)/documents/jobs/$(incoming().jobId));
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBlocked == false
+        && exists(/databases/$(database)/documents/jobs/$(incoming().jobId))
+        && get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.status == 'active'
+        && get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.completedSlots
+            < get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.totalSlots
+        && incoming().reward == get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.reward;
 
       allow update: if isVerifiedUser()
         && isValidId(proofId)
         && isValidTaskProof(incoming())
-        && (existing().status == 'pending' || isAdmin())
         && incoming().id == existing().id
         && incoming().workerId == existing().workerId
+        && (!('submitterUserId' in existing()) || incoming().submitterUserId == existing().submitterUserId)
         && incoming().jobId == existing().jobId
+        && incoming().reward == existing().reward
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'archived', 'archivedAt', 'updatedAt']);
+        && (
+          (existing().status == 'pending'
+            && incoming().status in ['approved', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'archived', 'archivedAt', 'approvedBy', 'payoutTransactionId', 'updatedAt'
+            ]))
+          ||
+          (existing().status != 'pending'
+            && incoming().status == existing().status
+            && (!('payoutTransactionId' in existing()) || incoming().payoutTransactionId == existing().payoutTransactionId)
+            && (!('approvedBy' in existing()) || incoming().approvedBy == existing().approvedBy)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'archivedAt', 'updatedAt']))
+        );
 
       allow delete: if false;
     }
@@ -841,9 +961,10 @@ service cloud.firestore {
       allow update: if isVerifiedUser()
         && isValidId(transactionId)
         && isValidTransaction(incoming())
-        && (existing().status in ['pending', 'processing'] || isAdmin())
+        && existing().status in ['pending', 'processing']
         && incoming().id == existing().id
         && incoming().userId == existing().userId
+        && incoming().amount == existing().amount
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && isAdmin()
@@ -884,11 +1005,12 @@ service cloud.firestore {
     // =========================================================================
     match /gift_codes/{codeId} {
       allow get: if isSignedIn() && isValidId(codeId);
-      allow list: if isSignedIn() && (isBootstrappedAdmin() || isAdmin());
+      allow list: if isSignedIn() && isBootstrappedAdmin();
       allow create: if isVerifiedUser()
         && isValidId(codeId)
         && isValidGiftCode(incoming())
         && incoming().id == codeId
+        && incoming().timesUsed == 0
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isAdmin();
@@ -902,13 +1024,20 @@ service cloud.firestore {
         && (
           // Admin full update
           isAdmin() ||
-          // User redemption increment & auto-deactivation when usage limit is reached
+          // User atomic single-use redemption increment & auto-deactivation when usage limit is reached
           (existing().active == true
             && incoming().code == existing().code
             && incoming().type == existing().type
             && incoming().amount == existing().amount
             && incoming().description == existing().description
+            && ((!('maxUses' in existing()) && !('maxUses' in incoming()))
+                || ('maxUses' in existing() && 'maxUses' in incoming() && incoming().maxUses == existing().maxUses))
+            && ((!('expiresAt' in existing()) && !('expiresAt' in incoming()))
+                || ('expiresAt' in existing() && 'expiresAt' in incoming() && incoming().expiresAt == existing().expiresAt))
+            && (!('expiresAt' in existing()) || (existing().expiresAt is timestamp && existing().expiresAt > request.time))
             && (!('maxUses' in existing()) || existing().timesUsed < existing().maxUses)
+            && !exists(/databases/$(database)/documents/gift_codes/$(codeId)/claims/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/gift_codes/$(codeId)/claims/$(request.auth.uid))
             && incoming().diff(existing()).affectedKeys().hasOnly(['timesUsed', 'active', 'updatedAt'])
             && incoming().timesUsed == existing().timesUsed + 1
             && (
@@ -919,6 +1048,35 @@ service cloud.firestore {
         );
 
       allow delete: if isVerifiedUser() && isValidId(codeId) && isAdmin();
+
+      // Deterministic per-user claim lock ensuring 1 redemption per user and atomic timesUsed sync
+      match /claims/{claimUserId} {
+        allow get: if isSignedIn() && isValidId(codeId) && isValidId(claimUserId) && (isOwner(claimUserId) || isAdmin());
+        allow list: if isSignedIn() && isBootstrappedAdmin();
+        allow create: if isVerifiedUser()
+          && isValidId(codeId)
+          && isValidId(claimUserId)
+          && isOwner(claimUserId)
+          && isValidGiftCodeClaim(incoming())
+          && incoming().id == claimUserId
+          && incoming().code == codeId
+          && incoming().userId == request.auth.uid
+          && incoming().claimedAt == request.time
+          && exists(/databases/$(database)/documents/gift_codes/$(codeId))
+          && get(/databases/$(database)/documents/gift_codes/$(codeId)).data.active == true
+          && (!('expiresAt' in get(/databases/$(database)/documents/gift_codes/$(codeId)).data)
+              || (get(/databases/$(database)/documents/gift_codes/$(codeId)).data.expiresAt is timestamp
+                  && get(/databases/$(database)/documents/gift_codes/$(codeId)).data.expiresAt > request.time))
+          && (!('maxUses' in get(/databases/$(database)/documents/gift_codes/$(codeId)).data)
+              || get(/databases/$(database)/documents/gift_codes/$(codeId)).data.timesUsed
+                 < get(/databases/$(database)/documents/gift_codes/$(codeId)).data.maxUses)
+          && incoming().rewardType == get(/databases/$(database)/documents/gift_codes/$(codeId)).data.type
+          && incoming().rewardAmount == get(/databases/$(database)/documents/gift_codes/$(codeId)).data.amount
+          && getAfter(/databases/$(database)/documents/gift_codes/$(codeId)).data.timesUsed
+              == get(/databases/$(database)/documents/gift_codes/$(codeId)).data.timesUsed + 1;
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(codeId) && isValidId(claimUserId) && isAdmin();
+      }
     }
 
     // =========================================================================
@@ -935,6 +1093,7 @@ service cloud.firestore {
         && isValidSupportMessage(incoming())
         && incoming().id == messageId
         && incoming().status == 'new'
+        && (!('archived' in incoming()) || incoming().archived == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (!('userId' in incoming()) || (isSignedIn() && incoming().userId == request.auth.uid));
@@ -946,7 +1105,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'archived', 'archivedAt', 'updatedAt']);
 
       allow delete: if isVerifiedUser() && isValidId(messageId) && isAdmin();
     }

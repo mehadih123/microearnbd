@@ -75,6 +75,12 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "lastGiftClaimCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -366,6 +372,18 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "resellerUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "productId": {
           "type": "string",
           "minLength": 1,
@@ -381,6 +399,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 180000
+        },
+        "quantity": {
+          "type": "integer"
         },
         "customerName": {
           "type": "string",
@@ -413,8 +434,34 @@
           "enum": ["pending_courier", "shipped", "delivered_paid", "cancelled"],
           "maxLength": 24
         },
+        "escrowPlaced": {
+          "type": "boolean"
+        },
+        "escrowAmount": {
+          "type": "number"
+        },
         "escrowReleased": {
           "type": "boolean"
+        },
+        "escrowCancelled": {
+          "type": "boolean"
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "archivedAt": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "releasedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "payoutTransactionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "resellerName": {
           "type": "string",
@@ -570,6 +617,12 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "submitterUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "workerName": {
           "type": "string",
           "minLength": 1,
@@ -604,6 +657,16 @@
         "archivedAt": {
           "type": "string",
           "maxLength": 80
+        },
+        "approvedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "payoutTransactionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "createdAt": {
           "type": "string",
@@ -876,6 +939,10 @@
         "active": {
           "type": "boolean"
         },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -896,6 +963,44 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "GiftCodeClaim": {
+      "title": "GiftCodeClaim",
+      "description": "Deterministic per-user claim lock for gift codes ensuring one redemption per user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rewardType": {
+          "type": "string",
+          "enum": ["coins", "balance"],
+          "maxLength": 16
+        },
+        "rewardAmount": {
+          "type": "number"
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "code", "userId", "rewardType", "rewardAmount", "claimedAt"]
     },
     "SupportMessage": {
       "title": "SupportMessage",
@@ -938,6 +1043,13 @@
           "type": "string",
           "enum": ["new", "read", "resolved"],
           "maxLength": 16
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "archivedAt": {
+          "type": "string",
+          "maxLength": 80
         },
         "date": {
           "type": "string",
@@ -1220,6 +1332,10 @@
     "/gift_codes/{codeId}": {
       "schema": "GiftCode",
       "description": "Dynamic admin-managed promotional gift codes."
+    },
+    "/gift_codes/{codeId}/claims/{userId}": {
+      "schema": "GiftCodeClaim",
+      "description": "Atomic per-user deterministic claim lock preventing repeat and concurrent redemptions."
     },
     "/supportMessages/{messageId}": {
       "schema": "SupportMessage",

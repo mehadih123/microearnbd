@@ -73,6 +73,7 @@ export interface TaskProofSubmission {
   jobId: string;
   jobTitle: string;
   workerId?: string;
+  submitterUserId?: string;
   workerName: string;
   workerPhone: string;
   reward: number;
@@ -81,6 +82,8 @@ export interface TaskProofSubmission {
   status: 'pending' | 'approved' | 'rejected';
   archived?: boolean;
   archivedAt?: string;
+  approvedBy?: string;
+  payoutTransactionId?: string;
 }
 
 export interface QuizQuestion {
@@ -102,6 +105,7 @@ export interface GiftCode {
   maxUses?: number; // Optional limit on total redemptions
   timesUsed: number;
   active: boolean;
+  expiresAtMs?: number;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -173,15 +177,21 @@ export interface SupportMessageItem {
   subject: string;
   message: string;
   status: 'new' | 'read' | 'resolved';
+  archived?: boolean;
+  archivedAt?: string;
   date: string;
   createdAtMs?: number;
 }
 
 export interface Order {
   id: string;
+  userId?: string;
+  resellerUserId?: string;
+  ownerUserId?: string;
   productId: string;
   productTitle: string;
   productImage: string;
+  quantity?: number;
   customerName: string;
   customerPhone: string;
   customerAddress: string;
@@ -189,7 +199,14 @@ export interface Order {
   sellingPrice: number;
   commission: number;
   status: 'pending_courier' | 'shipped' | 'delivered_paid' | 'cancelled';
+  escrowPlaced?: boolean;
+  escrowAmount?: number;
   escrowReleased: boolean;
+  escrowCancelled?: boolean;
+  archived?: boolean;
+  archivedAt?: string;
+  releasedBy?: string;
+  payoutTransactionId?: string;
   resellerName: string;
   date: string;
 }

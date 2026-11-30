@@ -87,6 +87,7 @@ interface AdminDashboardModalProps {
   orders: Order[];
   onApproveEscrowOrder: (orderId: string) => void;
   onUpdateOrderStatus: (orderId: string, status: Order['status']) => void;
+  onCancelOrder?: (orderId: string) => void;
   // User & Admin Micro Jobs
   jobs: MicroJob[];
   onApproveUserJob: (jobId: string) => void;
@@ -105,6 +106,7 @@ interface AdminDashboardModalProps {
   // Direct Support Messages Inbox
   supportMessages?: SupportMessageItem[];
   onUpdateSupportMessageStatus?: (messageId: string, status: SupportMessageItem['status']) => Promise<void> | void;
+  onArchiveSupportMessage?: (messageId: string, archived?: boolean) => Promise<void> | void;
   onDeleteSupportMessage?: (messageId: string) => Promise<void> | void;
   // Products Management
   products: Product[];
@@ -131,6 +133,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   orders,
   onApproveEscrowOrder,
   onUpdateOrderStatus,
+  onCancelOrder,
   jobs,
   onApproveUserJob,
   onRejectUserJob,
@@ -145,6 +148,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   onReplyFeedback,
   supportMessages = [],
   onUpdateSupportMessageStatus,
+  onArchiveSupportMessage,
   onDeleteSupportMessage,
   products,
   onAddProduct,
@@ -463,6 +467,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const [newCodeAmount, setNewCodeAmount] = useState<string>('100');
   const [newCodeDesc, setNewCodeDesc] = useState('');
   const [newCodeMaxUses, setNewCodeMaxUses] = useState('');
+  const [newCodeExpiresAt, setNewCodeExpiresAt] = useState('');
   const [isCreatingGiftCode, setIsCreatingGiftCode] = useState(false);
   const [giftCodeNotice, setGiftCodeNotice] = useState<string | null>(null);
   const [giftCodeError, setGiftCodeError] = useState<string | null>(null);
@@ -471,10 +476,12 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const [isClearingJobs, setIsClearingJobs] = useState(false);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !isAuthorizedAdminUser(auth.currentUser)) return;
     const unsub = onSnapshot(collection(db, 'gift_codes'), snap => {
       const list: GiftCode[] = snap.docs.map(d => {
         const data = d.data();
+        const expiresAtMs =
+          typeof data.expiresAt?.toMillis === 'function' ? data.expiresAt.toMillis() : undefined;
         return {
           id: d.id,
           code: (data.code as string) || d.id,
@@ -483,7 +490,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
           description: (data.description as string) || '',
           maxUses: typeof data.maxUses === 'number' ? data.maxUses : undefined,
           timesUsed: Number(data.timesUsed || 0),
-          active: Boolean(data.active)
+          active: Boolean(data.active),
+          expiresAtMs
         };
       });
       setGiftCodes(list);
@@ -494,9 +502,11 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   // Search filters
   const [searchQuery, setSearchQuery] = useState('');
   const [liveUserSearch, setLiveUserSearch] = useState('');
-  const [archiveFilter, setArchiveFilter] = useState<'all' | 'withdrawals' | 'proofs' | 'complaints' | 'appeals'>('all');
+  const [archiveFilter, setArchiveFilter] = useState<'all' | 'withdrawals' | 'proofs' | 'orders' | 'complaints' | 'appeals'>('all');
   const [archiveSearch, setArchiveSearch] = useState('');
   const [archivingProofId, setArchivingProofId] = useState<string | null>(null);
+  const [orderViewFilter, setOrderViewFilter] = useState<'active' | 'archived'>('active');
+  const [proofViewFilter, setProofViewFilter] = useState<'active' | 'archived'>('active');
 
   // Admin Manual Micro-Task Form State (Strictly Empty Initial State — Zero Hardcoded Tasks)
   const [newJobTitle, setNewJobTitle] = useState('');
@@ -587,7 +597,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const [replyText, setReplyText] = useState('');
 
   // Direct Support Messages Inbox state
-  const [supportMsgFilter, setSupportMsgFilter] = useState<'all' | 'new' | 'read' | 'resolved'>('all');
+  const [supportMsgFilter, setSupportMsgFilter] = useState<'all' | 'new' | 'read' | 'resolved' | 'archived'>('all');
   const [updatingSupportMsgId, setUpdatingSupportMsgId] = useState<string | null>(null);
   const [confirmDeleteSupportMsgId, setConfirmDeleteSupportMsgId] = useState<string | null>(null);
 
@@ -685,10 +695,30 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       return;
     }
     const parsedCodeAmount = Number(newCodeAmount);
-    if (!newCodeAmount.trim() || !Number.isFinite(parsedCodeAmount) || parsedCodeAmount <= 0) {
-      setGiftCodeError('রিওয়ার্ড অ্যামাউন্ট ১ এর বেশি হতে হবে!');
+    if (!newCodeAmount.trim() || !Number.isFinite(parsedCodeAmount) || parsedCodeAmount < 1) {
+      setGiftCodeError('রিওয়ার্ড অ্যামাউন্ট কমপক্ষে ১ হতে হবে!');
       playSound('error');
       return;
+    }
+
+    let validatedMaxUses: number | undefined;
+    if (newCodeMaxUses.trim() !== '') {
+      const parsedLimit = Number(newCodeMaxUses.trim());
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 1) {
+        setGiftCodeError('সর্বোচ্চ ব্যবহারের সীমা কমপক্ষে ১ পূর্ণসংখ্যা হতে হবে!');
+        playSound('error');
+        return;
+      }
+      validatedMaxUses = parsedLimit;
+    }
+
+    if (newCodeExpiresAt.trim() !== '') {
+      const expMs = Date.parse(newCodeExpiresAt.trim());
+      if (!Number.isFinite(expMs) || expMs <= Date.now()) {
+        setGiftCodeError('মেয়াদ শেষ হওয়ার তারিখ অবশ্যই ভবিষ্যতের সঠিক সময় হতে হবে!');
+        playSound('error');
+        return;
+      }
     }
 
     setIsCreatingGiftCode(true);
@@ -698,7 +728,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
         type: newCodeType,
         amount: parsedCodeAmount,
         description: newCodeDesc.trim() || (newCodeType === 'coins' ? `${parsedCodeAmount} কয়েন বোনাস` : `৳${parsedCodeAmount} নগদ ক্যাশ ওয়ালেট বোনাস`),
-        maxUses: newCodeMaxUses ? parseInt(newCodeMaxUses, 10) : undefined
+        maxUses: validatedMaxUses,
+        expiresAt: newCodeExpiresAt.trim() || undefined
       });
       playSound('success');
       setGiftCodeNotice(`নতুন গিফট কোড "${cleanCode}" সফলভাবে তৈরি হয়েছে এবং লাইভ সক্রিয় হয়েছে!`);
@@ -706,6 +737,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       setNewCodeAmount('100');
       setNewCodeDesc('');
       setNewCodeMaxUses('');
+      setNewCodeExpiresAt('');
     } catch (err: unknown) {
       playSound('error');
       setGiftCodeError((err as Error)?.message || 'কোড তৈরি করতে সমস্যা হয়েছে');
@@ -840,13 +872,26 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const activeProofs = proofs.filter(p => !p.archived);
   const archivedProofs = proofs.filter(p => Boolean(p.archived));
   const pendingProofs = activeProofs.filter(p => p.status === 'pending');
-  const pendingEscrowOrders = orders.filter(o => o.status === 'pending_courier' || !o.escrowReleased);
+  const activeOrders = orders.filter(
+    o => !o.archived && o.status !== 'delivered_paid' && o.status !== 'cancelled' && !o.escrowReleased && !o.escrowCancelled
+  );
+  const archivedOrders = orders.filter(
+    o => Boolean(o.archived) || o.status === 'delivered_paid' || o.status === 'cancelled' || Boolean(o.escrowReleased) || Boolean(o.escrowCancelled)
+  );
+  const pendingEscrowOrders = activeOrders;
   const pendingAppeals = feedbacks.filter(f => f.category === 'blocked_account_appeal' && f.status !== 'resolved');
   const resolvedAppeals = feedbacks.filter(f => f.category === 'blocked_account_appeal' && f.status === 'resolved');
   const pendingComplaints = feedbacks.filter(f => f.category !== 'blocked_account_appeal' && f.status !== 'resolved');
   const resolvedComplaints = feedbacks.filter(f => f.category !== 'blocked_account_appeal' && f.status === 'resolved');
-  const newSupportMessagesCount = supportMessages.filter(m => m.status === 'new').length;
-  const totalArchivedCount = processedWithdrawals.length + archivedProofs.length + resolvedAppeals.length + resolvedComplaints.length;
+  const activeSupportMessages = supportMessages.filter(m => !m.archived);
+  const archivedSupportMessages = supportMessages.filter(m => Boolean(m.archived));
+  const newSupportMessagesCount = activeSupportMessages.filter(m => m.status === 'new').length;
+  const totalArchivedCount =
+    processedWithdrawals.length +
+    archivedProofs.length +
+    archivedOrders.length +
+    resolvedAppeals.length +
+    resolvedComplaints.length;
 
   const totalPlatformBalance = users.reduce((acc, u) => acc + (u.balance || 0), 0);
   const totalEscrowBalance = users.reduce((acc, u) => acc + (u.pendingEscrowBalance || 0), 0);
@@ -1131,7 +1176,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     setCustomBlockReason('');
   };
 
-  if (!isOpen || !isAuthorizedAdminUser(auth.currentUser)) return null;
+  if (!isOpen || !isAuthorizedAdminUser(auth.currentUser) || !adminToken) return null;
 
   return (
     <div className="fixed inset-0 z-[70] flex items-start justify-center pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] px-2 sm:px-4 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-200 overflow-y-auto">
@@ -1435,7 +1480,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
                     <div className="flex items-center gap-2 shrink-0">
                       <span className="px-3 py-1 rounded-full bg-indigo-950 border border-indigo-800 text-indigo-300 text-xs font-bold font-mono">
-                        {orders.length} টি অর্ডার
+                        {pendingEscrowOrders.length} টি অ্যাক্টিভ
                       </span>
                       <span className="text-slate-500 group-hover:text-indigo-400 text-lg transition-transform group-hover:translate-x-1">→</span>
                     </div>
@@ -1625,7 +1670,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
                     <div className="flex items-center gap-2 shrink-0">
                       <span className="px-3 py-1 rounded-full bg-emerald-950 border border-emerald-700 text-emerald-300 text-xs font-bold font-mono">
-                        {supportMessages.length} টি মেসেজ
+                        {activeSupportMessages.length} টি সক্রিয়
                       </span>
                       <span className="text-slate-500 group-hover:text-emerald-400 text-lg transition-transform group-hover:translate-x-1">→</span>
                     </div>
@@ -2773,96 +2818,205 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                   <strong className="block text-sm font-bold text-amber-300 mb-0.5">
                     স্মার্ট এস্ক্রো নীতি (Smart Escrow Protocol):
                   </strong>
-                  কাস্টমার কুরিয়ার থেকে পণ্য বুঝে নিয়ে মূল্য পরিশোধ করার পরই কেবল "ডেলিভার্ড ও পেইড (কমিশন রিলিজ)" বাটনে ক্লিক করবেন। সাথে সাথে রিসেলারের পেন্ডিং এস্ক্রো ব্যালেন্স আসল উইথড্রয়াল ব্যালেন্সে ট্রান্সফার হবে।
+                  অর্ডার বুকিংয়ের পর "কুরিয়ারে পাঠান" চাপলে কমিশন পেন্ডিং এস্ক্রোতে যুক্ত হবে। কাস্টমার ডেলিভারি বুঝে পেলে "ডেলিভার্ড ও কমিশন রিলিজ" চাপুন — কেবল ওই অর্ডারের রিসেলার ব্যালেন্সে টাকা যোগ হয়ে অর্ডারটি আর্কাইভে যাবে। বাতিল করলে পেন্ডিং এস্ক্রো বাতিল হয়ে আর্কাইভে চলে যাবে।
                 </div>
               </div>
 
-              {orders.length === 0 ? (
-                <div className="text-center py-12 text-slate-400 bg-slate-800/40 rounded-2xl">
-                  কোনো অর্ডার বুকিং পাওয়া যায়নি
+              {/* Active vs Archived Filter Strip */}
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => { playSound('click'); setOrderViewFilter('active'); }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                      orderViewFilter === 'active'
+                        ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
+                        : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                    }`}
+                  >
+                    অ্যাক্টিভ অর্ডার ({activeOrders.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { playSound('click'); setOrderViewFilter('archived'); }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                      orderViewFilter === 'archived'
+                        ? 'bg-cyan-600 text-white border-cyan-500 shadow-sm'
+                        : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                    }`}
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    <span>ডেলিভার্ড / বাতিল / আর্কাইভ ({archivedOrders.length})</span>
+                  </button>
                 </div>
-              ) : (
-                <div className="space-y-3">
-                  {orders.map((order) => (
-                    <div
-                      key={order.id}
-                      className="p-4 rounded-2xl bg-slate-800/80 border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-4"
-                    >
-                      <div className="flex items-start gap-3.5">
-                        <img
-                          src={order.productImage}
-                          alt={order.productTitle}
-                          className="w-14 h-14 rounded-xl object-cover border border-slate-700 shrink-0"
-                        />
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-bold text-indigo-400 text-xs">#{order.id}</span>
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              order.status === 'delivered_paid'
-                                ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                                : order.status === 'shipped'
-                                ? 'bg-cyan-950 text-cyan-300 border border-cyan-800'
-                                : 'bg-amber-950 text-amber-300 border border-amber-800 animate-pulse'
-                            }`}>
-                              {order.status === 'delivered_paid' ? 'ডেলিভার্ড ও কমিশন পেইড' : order.status === 'shipped' ? 'কুরিয়ারে রওয়ানা' : 'পেন্ডিং কুরিয়ার বুকিং'}
-                            </span>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    setArchiveFilter('orders');
+                    setActiveTab('history_archive');
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-cyan-950/70 hover:bg-cyan-600 text-cyan-300 hover:text-white border border-cyan-700/70 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                  <span>হিস্ট্রি আর্কাইভে দেখুন</span>
+                </button>
+              </div>
+
+              {(() => {
+                const visibleOrders = orderViewFilter === 'active' ? activeOrders : archivedOrders;
+                if (visibleOrders.length === 0) {
+                  return (
+                    <div className="text-center py-12 text-slate-400 bg-slate-800/40 rounded-2xl border border-dashed border-slate-700 text-xs">
+                      {orderViewFilter === 'active'
+                        ? 'কোনো অ্যাক্টিভ অর্ডার বুকিং নেই'
+                        : 'আর্কাইভে কোনো ডেলিভার্ড বা বাতিলকৃত অর্ডার নেই'}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="space-y-3">
+                    {visibleOrders.map((order) => {
+                      const isDelivered = order.status === 'delivered_paid' || Boolean(order.escrowReleased);
+                      const isCancelled = order.status === 'cancelled' || Boolean(order.escrowCancelled);
+                      const isTerminal = isDelivered || isCancelled;
+                      return (
+                        <div
+                          key={order.id}
+                          className="p-4 rounded-2xl bg-slate-800/80 border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                        >
+                          <div className="flex items-start gap-3.5">
+                            <img
+                              src={order.productImage}
+                              alt={order.productTitle}
+                              className="w-14 h-14 rounded-xl object-cover border border-slate-700 shrink-0"
+                            />
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-mono font-bold text-indigo-400 text-xs">#{order.id}</span>
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  isDelivered
+                                    ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                    : isCancelled
+                                      ? 'bg-rose-950 text-rose-300 border border-rose-800'
+                                      : order.status === 'shipped'
+                                        ? 'bg-cyan-950 text-cyan-300 border border-cyan-800'
+                                        : 'bg-amber-950 text-amber-300 border border-amber-800 animate-pulse'
+                                }`}>
+                                  {isDelivered
+                                    ? 'ডেলিভার্ড ও কমিশন পেইড'
+                                    : isCancelled
+                                      ? 'বাতিলকৃত'
+                                      : order.status === 'shipped'
+                                        ? 'কুরিয়ারে রওয়ানা'
+                                        : 'পেন্ডিং কুরিয়ার বুকিং'}
+                                </span>
+
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  isDelivered
+                                    ? 'bg-emerald-900/60 text-emerald-300 border border-emerald-700/70'
+                                    : isCancelled
+                                      ? 'bg-rose-900/60 text-rose-300 border border-rose-700/70'
+                                      : order.escrowPlaced
+                                        ? 'bg-indigo-950 text-indigo-300 border border-indigo-700/70'
+                                        : 'bg-slate-900 text-slate-400 border border-slate-700'
+                                }`}>
+                                  {isDelivered
+                                    ? 'এস্ক্রো রিলিজড'
+                                    : isCancelled
+                                      ? 'এস্ক্রো বাতিল'
+                                      : order.escrowPlaced
+                                        ? 'এস্ক্রো সুরক্ষিত'
+                                        : 'ডিসপ্যাচ অপেক্ষমাণ'}
+                                </span>
+                              </div>
+
+                              <div className="text-sm font-bold text-white">
+                                {order.productTitle}
+                              </div>
+
+                              <div className="text-xs text-slate-300">
+                                কাস্টমার: <strong>{order.customerName}</strong> ({order.customerPhone}) • {order.customerAddress}
+                              </div>
+
+                              <div className="text-xs text-slate-400 flex items-center gap-3 flex-wrap pt-1">
+                                <span>বিক্রয় মূল্য: <strong>৳{order.sellingPrice}</strong></span>
+                                <span>রিসেলার কমিশন: <strong className="text-emerald-400 font-bold">৳{order.escrowAmount ?? order.commission}</strong></span>
+                                <span>রিসেলার: {order.resellerName}</span>
+                              </div>
+                            </div>
                           </div>
 
-                          <div className="text-sm font-bold text-white">
-                            {order.productTitle}
-                          </div>
+                          {/* Action buttons */}
+                          <div className="flex items-center gap-2 flex-wrap shrink-0">
+                            {!isTerminal && order.status === 'pending_courier' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playSound('click');
+                                  onUpdateOrderStatus(order.id, 'shipped');
+                                }}
+                                className="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                              >
+                                <Truck className="w-3.5 h-3.5" />
+                                <span>কুরিয়ারে পাঠান (এস্ক্রো চালু)</span>
+                              </button>
+                            )}
 
-                          <div className="text-xs text-slate-300">
-                            কাস্টমার: <strong>{order.customerName}</strong> ({order.customerPhone}) • {order.customerAddress}
-                          </div>
+                            {!isTerminal && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playSound('success');
+                                    onApproveEscrowOrder(order.id);
+                                  }}
+                                  className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-600/30 transition-colors cursor-pointer"
+                                >
+                                  <DollarSign className="w-3.5 h-3.5" />
+                                  <span>ডেলিভার্ড ও কমিশন রিলিজ</span>
+                                </button>
 
-                          <div className="text-xs text-slate-400 flex items-center gap-3 pt-1">
-                            <span>বিক্রয় মূল্য: <strong>৳{order.sellingPrice}</strong></span>
-                            <span>রিসেলার কমিশন: <strong className="text-emerald-400 font-bold">৳{order.commission}</strong></span>
-                            <span>রিসেলার: {order.resellerName}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playSound('error');
+                                    if (onCancelOrder) {
+                                      onCancelOrder(order.id);
+                                    } else {
+                                      onUpdateOrderStatus(order.id, 'cancelled');
+                                    }
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-rose-600/25 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-700/60 font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  <span>বাতিল</span>
+                                </button>
+                              </>
+                            )}
+
+                            {isDelivered && (
+                              <span className="text-xs text-emerald-400 font-bold flex items-center gap-1">
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>কমিশন রিলিজড ও আর্কাইভড</span>
+                              </span>
+                            )}
+
+                            {isCancelled && (
+                              <span className="text-xs text-rose-400 font-bold flex items-center gap-1">
+                                <XCircle className="w-4 h-4" />
+                                <span>বাতিল ও আর্কাইভড</span>
+                              </span>
+                            )}
                           </div>
                         </div>
-                      </div>
-
-                      {/* Action buttons */}
-                      <div className="flex items-center gap-2 shrink-0">
-                        {order.status === 'pending_courier' && (
-                          <button
-                            onClick={() => {
-                              playSound('click');
-                              onUpdateOrderStatus(order.id, 'shipped');
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer"
-                          >
-                            <Truck className="w-3.5 h-3.5" />
-                            <span>কুরিয়ারে পাঠান</span>
-                          </button>
-                        )}
-
-                        {(!order.escrowReleased || order.status !== 'delivered_paid') && (
-                          <button
-                            onClick={() => {
-                              playSound('success');
-                              onApproveEscrowOrder(order.id);
-                            }}
-                            className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-600/30 transition-colors cursor-pointer"
-                          >
-                            <DollarSign className="w-3.5 h-3.5" />
-                            <span>ডেলিভার্ড ও কমিশন রিলিজ</span>
-                          </button>
-                        )}
-
-                        {order.escrowReleased && (
-                          <span className="text-xs text-emerald-400 font-bold flex items-center gap-1">
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>কমিশন রিলিজড</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -3525,10 +3679,10 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                 )}
               </div>
 
-              {/* Section 2: Worker Proofs — Active Submissions Table + Archive Action */}
+              {/* Section 2: Worker Proofs — Active Review Queue & Approved/Archived Section */}
               <div className="space-y-3 pt-4 border-t border-slate-800">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="font-bold text-sm sm:text-base text-white flex items-center gap-2">
+                  <h4 className="font-bold text-sm sm:text-base text-white flex items-center gap-2 flex-wrap">
                     <CheckCircle2 className="w-4 h-4 text-indigo-400 shrink-0" />
                     <span>টাস্ক সাবমিশন ও প্রুফ যাচাই ({activeProofs.length})</span>
                     {pendingProofs.length > 0 && (
@@ -3538,24 +3692,117 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                     )}
                   </h4>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playSound('click');
-                      setArchiveFilter('proofs');
-                      setActiveTab('history_archive');
-                    }}
-                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-cyan-950/70 hover:bg-cyan-600 text-cyan-300 hover:text-white border border-cyan-700/70 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                  >
-                    <Archive className="w-3.5 h-3.5" />
-                    <span>আর্কাইভ দেখুন ({archivedProofs.length})</span>
-                  </button>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => { playSound('click'); setProofViewFilter('active'); }}
+                      className={`min-h-[34px] px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                        proofViewFilter === 'active'
+                          ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
+                          : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                      }`}
+                    >
+                      রিভিউ কিউ ({activeProofs.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { playSound('click'); setProofViewFilter('archived'); }}
+                      className={`min-h-[34px] px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                        proofViewFilter === 'archived'
+                          ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                          : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                      }`}
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                      <span>অনুমোদিত / আর্কাইভ ({archivedProofs.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSound('click');
+                        setArchiveFilter('proofs');
+                        setActiveTab('history_archive');
+                      }}
+                      className="min-h-[34px] px-3 py-1.5 rounded-xl bg-cyan-950/70 hover:bg-cyan-600 text-cyan-300 hover:text-white border border-cyan-700/70 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                      <span>হিস্ট্রি আর্কাইভ</span>
+                    </button>
+                  </div>
                 </div>
 
-                {activeProofs.length === 0 ? (
+                {proofViewFilter === 'archived' ? (
+                  archivedProofs.length === 0 ? (
+                    <div className="text-center py-8 text-slate-400 bg-slate-800/40 rounded-2xl text-xs border border-dashed border-slate-700">
+                      এখনো কোনো অনুমোদিত বা আর্কাইভকৃত টাস্ক প্রুফ নেই
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {archivedProofs.map((prf) => {
+                        const isBusy = archivingProofId === prf.id;
+                        return (
+                          <div
+                            key={prf.id}
+                            className="p-4 rounded-2xl bg-slate-800/70 border border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="space-y-1 min-w-0 flex-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-mono font-bold text-indigo-400 text-xs">#{prf.id}</span>
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  prf.status === 'approved'
+                                    ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                    : 'bg-rose-950 text-rose-300 border border-rose-800'
+                                }`}>
+                                  {prf.status === 'approved' ? '✓ অনুমোদিত ও পেইড' : '✗ প্রত্যাখ্যাত'}
+                                </span>
+                                {prf.payoutTransactionId && (
+                                  <span className="text-[10px] font-mono text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded-md border border-emerald-800/60">
+                                    Tx: {prf.payoutTransactionId}
+                                  </span>
+                                )}
+                                {prf.archivedAt && (
+                                  <span className="text-[10px] text-slate-400">আর্কাইভ: {prf.archivedAt}</span>
+                                )}
+                              </div>
+                              <div className="text-xs sm:text-sm font-bold text-white break-words">
+                                {prf.jobTitle}
+                              </div>
+                              <div className="text-xs text-slate-300 break-words">
+                                সাবমিটকারী: <strong>{prf.workerName}</strong> (<span className="font-mono break-all">{prf.workerPhone}</span>) · রিওয়ার্ড: <strong className="text-emerald-400 font-mono">৳{prf.reward}</strong>
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-300 bg-slate-900/80 p-2 rounded-xl border border-slate-800 break-words">
+                                প্রমাণ: "{prf.proofText}"
+                              </div>
+                            </div>
+
+                            {onArchiveProof && prf.status === 'rejected' && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={async () => {
+                                  setArchivingProofId(prf.id);
+                                  playSound('click');
+                                  try {
+                                    await onArchiveProof(prf.id, false);
+                                  } finally {
+                                    setArchivingProofId(null);
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>{isBusy ? 'অপেক্ষা করুন...' : 'পুনরুদ্ধার'}</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : activeProofs.length === 0 ? (
                   <div className="text-center py-8 text-slate-400 bg-slate-800/40 rounded-2xl text-xs border border-dashed border-slate-700">
                     {archivedProofs.length > 0
-                      ? 'সকল রিভিউকৃত সাবমিশন আর্কাইভে স্থানান্তর করা হয়েছে। নতুন সাবমিশন এলে এখানে প্রদর্শিত হবে।'
+                      ? 'সকল অনুমোদিত/রিভিউকৃত সাবমিশন আর্কাইভে সংরক্ষিত রয়েছে। নতুন সাবমিশন এলে এখানে দেখা যাবে।'
                       : 'বর্তমানে কোনো অ্যাক্টিভ টাস্ক সাবমিশন জমা নেই'}
                   </div>
                 ) : (
@@ -3902,6 +4149,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       {/* Quick Usage Limit Presets */}
                       <div className="flex flex-wrap gap-1.5 mt-2">
                         {[
+                          { label: '১ জন', val: '1' },
                           { label: '১০০ জন', val: '100' },
                           { label: '৫০০ জন', val: '500' },
                           { label: '১০০০ জন', val: '1000' },
@@ -3921,6 +4169,21 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                           </button>
                         ))}
                       </div>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-slate-300 mb-1">
+                        মেয়াদ শেষের তারিখ ও সময় (ঐচ্ছিক / Expires At)
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={newCodeExpiresAt}
+                        onChange={(e) => setNewCodeExpiresAt(e.target.value)}
+                        className="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white font-mono text-xs outline-none focus:border-amber-500"
+                      />
+                      <span className="text-[10px] text-slate-500 mt-0.5 block">
+                        খালি রাখলে মেয়াদ শেষ হওয়ার সময়সীমা থাকবে না
+                      </span>
                     </div>
 
                     <button
@@ -3958,6 +4221,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                     <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
                       {giftCodes.map((gc) => {
                         const isLimitReached = Boolean(gc.maxUses && gc.timesUsed >= gc.maxUses);
+                        const isExpired = Boolean(gc.expiresAtMs && gc.expiresAtMs <= Date.now());
                         const progressPct = gc.maxUses ? Math.min(100, Math.round((gc.timesUsed / gc.maxUses) * 100)) : 0;
 
                         return (
@@ -3983,6 +4247,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                     isLimitReached
                                       ? 'bg-amber-950 text-amber-300 border border-amber-700'
+                                      : isExpired
+                                      ? 'bg-rose-950 text-rose-300 border border-rose-700'
                                       : gc.active
                                       ? 'bg-emerald-900/60 text-emerald-300'
                                       : 'bg-rose-900/60 text-rose-300'
@@ -3990,6 +4256,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                 >
                                   {isLimitReached
                                     ? 'লিমিট পূর্ণ — স্বয়ংক্রিয়ভাবে নিষ্ক্রিয়'
+                                    : isExpired
+                                    ? 'মেয়াদোত্তীর্ণ (Expired)'
                                     : gc.active
                                     ? 'সক্রিয় (Active)'
                                     : 'নিষ্ক্রিয় (Disabled)'}
@@ -4006,6 +4274,11 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                   <span>সর্বোচ্চ সীমা: <strong className="text-amber-300 font-mono">{gc.maxUses}</strong> জন ({progressPct}%)</span>
                                 ) : (
                                   <span className="text-slate-500">সীমা: সীমাহীন</span>
+                                )}
+                                {gc.expiresAtMs && (
+                                  <span className={isExpired ? 'text-rose-400 font-bold' : 'text-slate-400'}>
+                                    মেয়াদ: {new Date(gc.expiresAtMs).toLocaleString('bn-BD')}
+                                  </span>
                                 )}
                               </div>
 
@@ -4107,6 +4380,10 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                     <strong className="text-cyan-400 font-mono">{archivedProofs.length}</strong>
                   </div>
                   <div className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs">
+                    <span className="text-slate-400">রিসেল অর্ডার: </span>
+                    <strong className="text-indigo-400 font-mono">{archivedOrders.length}</strong>
+                  </div>
+                  <div className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs">
                     <span className="text-slate-400">অভিযোগ: </span>
                     <strong className="text-teal-400 font-mono">{resolvedComplaints.length}</strong>
                   </div>
@@ -4123,6 +4400,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                   {[
                     { id: 'all', label: `সকল (${totalArchivedCount})` },
                     { id: 'proofs', label: `টাস্ক সাবমিশন (${archivedProofs.length})` },
+                    { id: 'orders', label: `রিসেল অর্ডার (${archivedOrders.length})` },
                     { id: 'withdrawals', label: `প্রসেসকৃত উইথড্রয়াল (${processedWithdrawals.length})` },
                     { id: 'complaints', label: `সমাধানকৃত অভিযোগ (${resolvedComplaints.length})` },
                     { id: 'appeals', label: `সমাধানকৃত আপিল (${resolvedAppeals.length})` }
@@ -4132,7 +4410,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       type="button"
                       onClick={() => {
                         playSound('click');
-                        setArchiveFilter(f.id as 'all' | 'withdrawals' | 'proofs' | 'complaints' | 'appeals');
+                        setArchiveFilter(f.id as 'all' | 'withdrawals' | 'proofs' | 'orders' | 'complaints' | 'appeals');
                       }}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         archiveFilter === f.id
@@ -4179,6 +4457,17 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                     )
                   : [];
 
+                const archivedOrdersList = (archiveFilter === 'all' || archiveFilter === 'orders')
+                  ? archivedOrders.filter(o =>
+                      !q ||
+                      o.id.toLowerCase().includes(q) ||
+                      o.productTitle.toLowerCase().includes(q) ||
+                      o.customerName.toLowerCase().includes(q) ||
+                      o.customerPhone.toLowerCase().includes(q) ||
+                      o.resellerName.toLowerCase().includes(q)
+                    )
+                  : [];
+
                 const archivedWithdrawalsList = (archiveFilter === 'all' || archiveFilter === 'withdrawals')
                   ? processedWithdrawals.filter(w =>
                       !q ||
@@ -4211,6 +4500,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
                 const hasAnyItems =
                   archivedProofsList.length > 0 ||
+                  archivedOrdersList.length > 0 ||
                   archivedWithdrawalsList.length > 0 ||
                   archivedComplaintsList.length > 0 ||
                   archivedAppealsList.length > 0;
@@ -4221,7 +4511,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       <Archive className="w-10 h-10 text-slate-600 mx-auto" />
                       <h4 className="font-bold text-sm text-slate-300">আর্কাইভে কোনো মিল থাকা রেকর্ড পাওয়া যায়নি</h4>
                       <p className="text-xs text-slate-500">
-                        টাস্ক সাবমিশন আর্কাইভ, উইথড্রয়াল প্রসেস বা অভিযোগ/আপিল সমাধান করার পর তা এখানে সংরক্ষিত হবে।
+                        টাস্ক সাবমিশন অনুমোদন, রিসেল অর্ডার ডেলিভারি/বাতিল, উইথড্রয়াল প্রসেস বা অভিযোগ/আপিল সমাধান করার পর তা এখানে সংরক্ষিত হবে।
                       </p>
                     </div>
                   );
@@ -4229,6 +4519,58 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
                 return (
                   <div className="space-y-6">
+                    {/* Archived Resell Orders */}
+                    {archivedOrdersList.length > 0 && (
+                      <div className="space-y-2.5">
+                        <h4 className="text-xs font-bold text-indigo-300 uppercase tracking-wider flex items-center gap-2">
+                          <Truck className="w-3.5 h-3.5" />
+                          <span>আর্কাইভকৃত রিসেল অর্ডার ({archivedOrdersList.length})</span>
+                        </h4>
+                        <div className="space-y-2.5">
+                          {archivedOrdersList.map((order) => {
+                            const isDelivered = order.status === 'delivered_paid' || Boolean(order.escrowReleased);
+                            return (
+                              <div
+                                key={order.id}
+                                className="p-4 rounded-2xl bg-slate-800/70 border border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                              >
+                                <div className="space-y-1 min-w-0 flex-1">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="font-mono font-bold text-indigo-400 text-xs">#{order.id}</span>
+                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      isDelivered
+                                        ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                        : 'bg-rose-950 text-rose-300 border border-rose-800'
+                                    }`}>
+                                      {isDelivered ? '✓ ডেলিভার্ড ও কমিশন রিলিজড' : '✗ বাতিল ও এস্ক্রো ভয়েড'}
+                                    </span>
+                                    {order.payoutTransactionId && (
+                                      <span className="text-[10px] font-mono text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded-md border border-emerald-800/60">
+                                        Tx: {order.payoutTransactionId}
+                                      </span>
+                                    )}
+                                    {order.archivedAt && (
+                                      <span className="text-[10px] text-slate-400">আর্কাইভ: {order.archivedAt}</span>
+                                    )}
+                                  </div>
+                                  <div className="text-xs sm:text-sm font-bold text-white break-words">
+                                    {order.productTitle}
+                                  </div>
+                                  <div className="text-xs text-slate-300 break-words">
+                                    রিসেলার: <strong>{order.resellerName}</strong> · কাস্টমার: {order.customerName} ({order.customerPhone})
+                                  </div>
+                                  <div className="text-xs text-slate-400 flex items-center gap-3 flex-wrap">
+                                    <span>বিক্রয় মূল্য: <strong className="text-white">৳{order.sellingPrice}</strong></span>
+                                    <span>কমিশন: <strong className={isDelivered ? 'text-emerald-400' : 'text-rose-400'}>৳{order.escrowAmount ?? order.commission}</strong></span>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     {/* Archived Task Submissions */}
                     {archivedProofsList.length > 0 && (
                       <div className="space-y-2.5">
@@ -4444,54 +4786,72 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700 text-xs text-slate-300 font-mono">
-                    মোট: <strong className="text-white">{supportMessages.length}</strong>
+                    সক্রিয়: <strong className="text-white">{activeSupportMessages.length}</strong>
                   </span>
                   <span className="px-3 py-1.5 rounded-xl bg-emerald-950/80 border border-emerald-800 text-xs text-emerald-300 font-mono">
                     নতুন: <strong>{newSupportMessagesCount}</strong>
                   </span>
+                  <span className="px-3 py-1.5 rounded-xl bg-amber-950/70 border border-amber-800/80 text-xs text-amber-300 font-mono">
+                    আর্কাইভ: <strong>{archivedSupportMessages.length}</strong>
+                  </span>
                 </div>
               </div>
 
-              {/* Filter Pills */}
+              {/* Filter Pills (Active Inbox Views + Dedicated Archive Tab) */}
               <div className="flex items-center gap-2 flex-wrap">
                 {[
-                  { key: 'all', label: `সবগুলো (${supportMessages.length})` },
-                  { key: 'new', label: `নতুন (${supportMessages.filter(m => m.status === 'new').length})` },
-                  { key: 'read', label: `পঠিত (${supportMessages.filter(m => m.status === 'read').length})` },
-                  { key: 'resolved', label: `সমাধানকৃত (${supportMessages.filter(m => m.status === 'resolved').length})` }
+                  { key: 'all', label: `সবগুলো (${activeSupportMessages.length})` },
+                  { key: 'new', label: `নতুন (${activeSupportMessages.filter(m => m.status === 'new').length})` },
+                  { key: 'read', label: `পঠিত (${activeSupportMessages.filter(m => m.status === 'read').length})` },
+                  { key: 'resolved', label: `সমাধানকৃত (${activeSupportMessages.filter(m => m.status === 'resolved').length})` },
+                  { key: 'archived', label: `আর্কাইভ (${archivedSupportMessages.length})` }
                 ].map(item => (
                   <button
                     key={item.key}
                     type="button"
                     onClick={() => {
                       playSound('click');
-                      setSupportMsgFilter(item.key as 'all' | 'new' | 'read' | 'resolved');
+                      setSupportMsgFilter(item.key as 'all' | 'new' | 'read' | 'resolved' | 'archived');
                     }}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
                       supportMsgFilter === item.key
-                        ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                        ? item.key === 'archived'
+                          ? 'bg-amber-600 text-white border-amber-500 shadow-sm'
+                          : 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
                         : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-800'
                     }`}
                   >
-                    {item.label}
+                    {item.key === 'archived' && <Archive className="w-3.5 h-3.5" />}
+                    <span>{item.label}</span>
                   </button>
                 ))}
               </div>
 
               {(() => {
-                const filteredMessages = supportMessages.filter(m =>
-                  supportMsgFilter === 'all' ? true : m.status === supportMsgFilter
-                );
+                const filteredMessages =
+                  supportMsgFilter === 'archived'
+                    ? archivedSupportMessages
+                    : activeSupportMessages.filter(m =>
+                        supportMsgFilter === 'all' ? true : m.status === supportMsgFilter
+                      );
 
                 if (filteredMessages.length === 0) {
                   return (
                     <div className="text-center py-12 text-slate-400 bg-slate-800/40 rounded-2xl border border-dashed border-slate-700 space-y-2">
-                      <Mail className="w-8 h-8 text-emerald-400 mx-auto opacity-80" />
+                      {supportMsgFilter === 'archived' ? (
+                        <Archive className="w-8 h-8 text-amber-400 mx-auto opacity-80" />
+                      ) : (
+                        <Mail className="w-8 h-8 text-emerald-400 mx-auto opacity-80" />
+                      )}
                       <div className="text-sm font-bold text-slate-200">
-                        এই ক্যাটাগরিতে কোনো সাপোর্ট মেসেজ নেই
+                        {supportMsgFilter === 'archived'
+                          ? 'আর্কাইভে কোনো সাপোর্ট মেসেজ নেই'
+                          : 'এই ক্যাটাগরিতে কোনো সক্রিয় সাপোর্ট মেসেজ নেই'}
                       </div>
                       <p className="text-xs text-slate-500">
-                        ব্যবহারকারীরা Contact &amp; Support ফর্ম থেকে মেসেজ পাঠালে এখানে সরাসরি দেখা যাবে।
+                        {supportMsgFilter === 'archived'
+                          ? 'পঠিত বা সমাধানকৃত মেসেজ আর্কাইভ করলে ইতিহাস সংরক্ষিত অবস্থায় এখানে দেখা যাবে।'
+                          : 'ব্যবহারকারীরা Contact & Support ফর্ম থেকে মেসেজ পাঠালে এখানে সরাসরি দেখা যাবে।'}
                       </p>
                     </div>
                   );
@@ -4506,9 +4866,11 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                         <div
                           key={msg.id}
                           className={`p-4 sm:p-5 rounded-2xl border transition-all space-y-3 shadow-sm ${
-                            msg.status === 'new'
-                              ? 'bg-slate-800/95 border-emerald-500/50'
-                              : 'bg-slate-800/70 border-slate-700/80'
+                            msg.archived
+                              ? 'bg-slate-800/55 border-amber-500/30'
+                              : msg.status === 'new'
+                                ? 'bg-slate-800/95 border-emerald-500/50'
+                                : 'bg-slate-800/70 border-slate-700/80'
                           }`}
                         >
                           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -4532,6 +4894,12 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                       ? '👁 পঠিত (Read)'
                                       : '✓ সমাধানকৃত (Resolved)'}
                                 </span>
+                                {msg.archived && (
+                                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-950 text-amber-300 border border-amber-700 inline-flex items-center gap-1">
+                                    <Archive className="w-3 h-3" />
+                                    <span>আর্কাইভকৃত{msg.archivedAt ? ` • ${msg.archivedAt}` : ''}</span>
+                                  </span>
+                                )}
                                 <span className="text-[11px] text-slate-400 flex items-center gap-1">
                                   <Clock className="w-3 h-3" />
                                   <span>{msg.date}</span>
@@ -4554,9 +4922,9 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                               </div>
                             </div>
 
-                            {/* Admin Actions: Mark Read / Mark Resolved / Delete */}
+                            {/* Admin Actions: Mark Read / Mark Resolved / Archive-Unarchive / Delete */}
                             <div className="flex flex-row sm:flex-col gap-2 shrink-0 flex-wrap">
-                              {msg.status === 'new' && onUpdateSupportMessageStatus && (
+                              {!msg.archived && msg.status === 'new' && onUpdateSupportMessageStatus && (
                                 <button
                                   type="button"
                                   disabled={isBusy}
@@ -4576,7 +4944,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                 </button>
                               )}
 
-                              {msg.status !== 'resolved' && onUpdateSupportMessageStatus && (
+                              {!msg.archived && msg.status !== 'resolved' && onUpdateSupportMessageStatus && (
                                 <button
                                   type="button"
                                   disabled={isBusy}
@@ -4593,6 +4961,46 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                 >
                                   <CheckCheck className="w-3.5 h-3.5" />
                                   <span>সমাধানকৃত</span>
+                                </button>
+                              )}
+
+                              {!msg.archived && onArchiveSupportMessage && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={async () => {
+                                    playSound('click');
+                                    setUpdatingSupportMsgId(msg.id);
+                                    try {
+                                      await onArchiveSupportMessage(msg.id, true);
+                                    } finally {
+                                      setUpdatingSupportMsgId(null);
+                                    }
+                                  }}
+                                  className="px-3 py-2 rounded-xl bg-amber-600/90 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                                >
+                                  <Archive className="w-3.5 h-3.5" />
+                                  <span>আর্কাইভ করুন</span>
+                                </button>
+                              )}
+
+                              {msg.archived && onArchiveSupportMessage && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={async () => {
+                                    playSound('click');
+                                    setUpdatingSupportMsgId(msg.id);
+                                    try {
+                                      await onArchiveSupportMessage(msg.id, false);
+                                    } finally {
+                                      setUpdatingSupportMsgId(null);
+                                    }
+                                  }}
+                                  className="px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  <span>ইনবক্সে ফেরান</span>
                                 </button>
                               )}
 

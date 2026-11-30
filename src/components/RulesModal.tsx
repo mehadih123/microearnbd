@@ -56,6 +56,12 @@ export const RulesModal: React.FC<RulesModalProps> = ({ isOpen, onClose, languag
             <p className="text-xs text-slate-600 dark:text-slate-300">
               রিসেলিংয়ে অর্ডার সাবমিট করার পর কমিশন সাময়িকভাবে <strong>"পেন্ডিং এস্ক্রো"</strong> অবস্থায় থাকবে। কুরিয়ার গ্রাহকের হাতে পণ্য ডেলিভারি দিয়ে মূল্য সংগ্রহ করার পর এডমিন ভেরিফিকেশন সাপেক্ষে কমিশন স্বয়ংক্রিয়ভাবে আপনার <strong>উত্তোলনযোগ্য প্রধান ব্যালেন্সে</strong> জমা হবে। এতে কোনো ভুয়া অর্ডার বা ক্ষতির ঝুঁকি থাকে না।
             </p>
+            <div className="p-2.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-300/80 dark:border-amber-700/60 flex items-start gap-2 text-[11px] text-amber-950 dark:text-amber-100">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <span>
+                <strong>রিটার্ন ও ডেলিভারি চার্জ নীতি:</strong> কাস্টমার অর্ডারকৃত পণ্য গ্রহণ না করলে ডেলিভারি চার্জ পরিশোধ করে পণ্যটি অবশ্যই রিটার্ন করতে হবে। আর কাস্টমার ডেলিভারি চার্জ পরিশোধ না করলে আমাদের ওয়েবসাইট থেকে যে ইউজার/রিসেলার অর্ডারটি প্লেস করেছেন তাকেই সেই ডেলিভারি চার্জ বহন করতে হবে।
+              </span>
+            </div>
           </div>
 
           {/* Micro Job Rules */}

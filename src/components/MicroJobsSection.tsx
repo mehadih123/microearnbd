@@ -14,7 +14,8 @@ import {
   Upload, 
   X,
   PlusCircle,
-  AlertCircle
+  AlertCircle,
+  Lock
 } from 'lucide-react';
 import { MicroJob, Language, AdsConfig } from '../types';
 import { sanitizeExternalHttpUrl } from '../firebase';
@@ -22,7 +23,7 @@ import { playSound } from '../utils/audio';
 
 interface MicroJobsSectionProps {
   jobs: MicroJob[];
-  onCompleteJob: (job: MicroJob, proof: string) => void;
+  onCompleteJob: (job: MicroJob, proof: string) => Promise<void> | void;
   onOpenCreateJob: () => void;
   onShowToast: (msg: string) => void;
   language: Language;
@@ -52,41 +53,57 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
   const [proofError, setProofError] = useState<string | null>(null);
   const [completedJobIds, setCompletedJobIds] = useState<string[]>([]);
 
+  // Build dynamic filter pills from active jobs while preserving "All Tasks"
+  const activeJobs = jobs.filter(j => j.status === 'active');
+  const uniqueCategories = Array.from(
+    new Set(
+      activeJobs
+        .map(j => (j.category || j.platform || '').trim())
+        .filter(Boolean)
+    )
+  );
   const categories = [
     { id: 'all', label: isBn ? 'সব কাজ' : 'All Tasks' },
-    { id: 'youtube', label: 'YouTube' },
-    { id: 'facebook', label: 'Facebook' },
-    { id: 'telegram', label: 'Telegram' },
-    { id: 'app', label: isBn ? 'অ্যাপ ডাউনলোড' : 'App Install' },
-    { id: 'review', label: isBn ? 'রিভিউ ও রেটিং' : 'Review' },
+    ...uniqueCategories.map(cat => ({ id: cat, label: cat }))
   ];
 
   // Only show active approved jobs to users
-  const activeJobs = jobs.filter(j => j.status === 'active');
   const filteredJobs = activeJobs.filter(
-    (job) => selectedCategory === 'all' || job.category === selectedCategory
+    (job) => selectedCategory === 'all' || (job.category || job.platform || '').trim() === selectedCategory
   );
 
   const getPlatformIcon = (category: string) => {
-    switch (category) {
-      case 'youtube':
-        return <Youtube className="w-5 h-5 text-rose-500" />;
-      case 'facebook':
-        return <Facebook className="w-5 h-5 text-blue-500" />;
-      case 'telegram':
-        return <Send className="w-5 h-5 text-sky-400" />;
-      case 'app':
-        return <Smartphone className="w-5 h-5 text-emerald-500" />;
-      default:
-        return <Star className="w-5 h-5 text-amber-500" />;
+    const normalized = (category || '').toLowerCase();
+    if (normalized.includes('youtube') || normalized.includes('ইউটিউব')) {
+      return <Youtube className="w-5 h-5 text-rose-500" />;
     }
+    if (normalized.includes('facebook') || normalized.includes('ফেসবুক')) {
+      return <Facebook className="w-5 h-5 text-blue-500" />;
+    }
+    if (normalized.includes('telegram') || normalized.includes('টেলিগ্রাম')) {
+      return <Send className="w-5 h-5 text-sky-400" />;
+    }
+    if (normalized.includes('app') || normalized.includes('অ্যাপ')) {
+      return <Smartphone className="w-5 h-5 text-emerald-500" />;
+    }
+    return <Briefcase className="w-5 h-5 text-cyan-500" />;
   };
 
   const handleStartJob = (job: MicroJob) => {
+    if (job.completedSlots >= job.totalSlots) {
+      playSound('error');
+      onShowToast(
+        isBn
+          ? 'এই টাস্কটির সকল স্লট ইতিমধ্যে পূর্ণ ও লক হয়ে গেছে!'
+          : 'All slots for this task are already full and locked!'
+      );
+      return;
+    }
     playSound('click');
     setActiveJob(job);
     setProofText('');
     setMockScreenshotName(null);
+    setProofError(null);
   };
 
   const handleMockUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -96,9 +113,19 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
     }
   };
 
-  const handleSubmitProof = (e: React.FormEvent) => {
+  const handleSubmitProof = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeJob) return;
+
+    if (activeJob.completedSlots >= activeJob.totalSlots) {
+      playSound('error');
+      const fullMsg = isBn
+        ? 'এই টাস্কটির সকল স্লট ইতিমধ্যে পূর্ণ হয়ে গেছে!'
+        : 'All slots for this task are already full!';
+      setProofError(fullMsg);
+      onShowToast(fullMsg);
+      return;
+    }
 
     if (!proofText.trim() && !mockScreenshotName) {
       playSound('error');
@@ -114,15 +141,25 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
     setIsSubmitting(true);
     playSound('cash');
 
-    setTimeout(() => {
+    try {
       const submittedJob = activeJob;
-      onCompleteJob(submittedJob, proofText.trim() || mockScreenshotName || 'Proof Submitted');
+      await onCompleteJob(submittedJob, proofText.trim() || mockScreenshotName || 'Proof Submitted');
       setCompletedJobIds(prev => [...prev, submittedJob.id]);
-      setIsSubmitting(false);
       setActiveJob(null);
       playSound('success');
-      onShowToast(isBn ? `অভিনন্দন! "${submittedJob.title}" এর প্রমাণ জমা হয়েছে। ৳${submittedJob.reward} ক্রেডিট প্রক্রিয়াধীন!` : `Proof submitted for ৳${submittedJob.reward}!`);
-    }, 900);
+    } catch (err: unknown) {
+      playSound('error');
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : isBn
+          ? 'প্রুফ জমা দিতে সমস্যা হয়েছে!'
+          : 'Failed to submit proof!';
+      setProofError(msg);
+      onShowToast(msg);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -236,6 +273,7 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
           <div className="grid grid-cols-1 gap-4 items-stretch">
             {filteredJobs.map((job) => {
             const isDone = completedJobIds.includes(job.id);
+            const isSlotsFull = job.completedSlots >= job.totalSlots;
             const progressPercent = Math.min(100, Math.round((job.completedSlots / job.totalSlots) * 100));
 
             return (
@@ -303,6 +341,11 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
                     <div className="w-full py-2.5 px-3 rounded-xl bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-sm font-bold flex items-center justify-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                       <span>{isBn ? 'প্রমাণ জমা হয়েছে' : 'Proof Submitted'}</span>
+                    </div>
+                  ) : isSlotsFull ? (
+                    <div className="w-full py-2.5 px-3 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-sm font-bold flex items-center justify-center gap-1.5 cursor-not-allowed">
+                      <Lock className="w-4 h-4 text-amber-500" />
+                      <span>{isBn ? 'স্লট পূর্ণ (লকড)' : 'Slots Full (Locked)'}</span>
                     </div>
                   ) : (
                     <button

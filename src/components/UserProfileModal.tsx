@@ -365,7 +365,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
                   />
                   <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Firebase Custom SMTP কনফিগারেশনের মাধ্যমে সরাসরি আপনার জিমেইলে অফিশিয়াল পাসওয়ার্ড রিসেট লিংক পৌঁছে যাবে।
+                    সুরক্ষিত ইমেইল সার্ভিসের মাধ্যমে সরাসরি আপনার জিমেইলে অফিশিয়াল পাসওয়ার্ড রিসেট লিংক পৌঁছে যাবে।
                   </p>
                 </div>
 
@@ -375,7 +375,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <span>অফিসিয়াল জিমেইল ভেরিফিকেশন ফ্লো</span>
                   </div>
                   <p className="text-[11px] text-blue-800 dark:text-blue-200 leading-relaxed">
-                    নিচের বাটনে ক্লিক করলে Firebase আপনার উপরোক্ত জিমেইলে একটি সুরক্ষিত রিসেট লিংক পাঠাবে। কেবলমাত্র আপনি আপনার জিমেইল ওপেন করে লিংকে ক্লিক করলেই পাসওয়ার্ড/পিন পরিবর্তন করতে পারবেন।
+                    নিচের বাটনে ক্লিক করলে আমাদের সিস্টেম আপনার উপরোক্ত জিমেইলে একটি সুরক্ষিত রিসেট লিংক পাঠাবে। কেবলমাত্র আপনি আপনার জিমেইল ওপেন করে লিংকে ক্লিক করলেই পাসওয়ার্ড/পিন পরিবর্তন করতে পারবেন।
                   </p>
                 </div>
 

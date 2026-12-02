@@ -263,7 +263,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
             >
               <div className="flex items-center gap-3">
                 <Calculator className="w-4 h-4 text-teal-500" />
-                <span>{isBn ? 'ম্যাথ টাস্ক (+৫০ কয়েন)' : 'Math Task (+50 Coins)'}</span>
+                <span>{isBn ? 'ম্যাথ টাস্ক (+২০ কয়েন)' : 'Math Task (+20 Coins)'}</span>
               </div>
               <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
             </button>
@@ -278,7 +278,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
             >
               <div className="flex items-center gap-3">
                 <HelpCircle className="w-4 h-4 text-amber-500" />
-                <span>{isBn ? 'কুইজ জব (+৫০ কয়েন)' : 'Quiz Job (+50 Coins)'}</span>
+                <span>{isBn ? 'কুইজ জব (+২০ কয়েন)' : 'Quiz Job (+20 Coins)'}</span>
               </div>
               <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
             </button>
@@ -293,7 +293,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
             >
               <div className="flex items-center gap-3">
                 <ShieldCheck className="w-4 h-4 text-indigo-500" />
-                <span>{isBn ? 'ক্যাপচা সলভিং (+৫০ কয়েন)' : 'Captcha Solving (+50 Coins)'}</span>
+                <span>{isBn ? 'ক্যাপচা সলভিং (+২০ কয়েন)' : 'Captcha Solving (+20 Coins)'}</span>
               </div>
               <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
             </button>

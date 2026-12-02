@@ -115,7 +115,7 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
   const handleOptionSelect = async (idx: number) => {
     if (!currentQuestion || isProcessingReward) return;
 
-    const rewardCoins = currentQuestion.reward || 50;
+    const rewardCoins = currentQuestion.reward || 20;
     const completedQuestionId = currentQuestion.id;
 
     if (idx === currentQuestion.correctIndex) {
@@ -172,13 +172,13 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
                   {isBn ? 'কুইজ জব (Quiz Job)' : 'Quiz Job'}
                 </h3>
                 <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 shrink-0">
-                  +৫০ কয়েন
+                  +২০ কয়েন
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                 {isBn
-                  ? 'বাংলা সাধারণ জ্ঞান কুইজ • +৫০ কয়েন'
-                  : 'Bengali General Knowledge Quiz • +50 Coins'}
+                  ? 'বাংলা সাধারণ জ্ঞান কুইজ • +২০ কয়েন'
+                  : 'Bengali General Knowledge Quiz • +20 Coins'}
               </p>
             </div>
           </div>

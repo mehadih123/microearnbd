@@ -53,7 +53,7 @@ export const CaptchaModal: React.FC<CaptchaModalProps> = ({
       setIsProcessingReward(true);
 
       try {
-        await onWinCaptchaCoins(50);
+        await onWinCaptchaCoins(20);
 
         if (!isMountedRef.current) return;
 
@@ -62,10 +62,10 @@ export const CaptchaModal: React.FC<CaptchaModalProps> = ({
         setFeedback({
           type: 'success',
           text: isBn
-            ? 'সঠিক ক্যাপচা! +৫০ কয়েন আপনার কয়েন ওয়ালেটে যোগ হয়েছে!'
-            : 'Correct Captcha! +50 Coins added to your Coin Wallet!'
+            ? 'সঠিক ক্যাপচা! +২০ কয়েন আপনার কয়েন ওয়ালেটে যোগ হয়েছে!'
+            : 'Correct Captcha! +20 Coins added to your Coin Wallet!'
         });
-        onShowToast(isBn ? '+৫০ কয়েন যোগ হয়েছে!' : '+50 Coins earned!');
+        onShowToast(isBn ? '+২০ কয়েন যোগ হয়েছে!' : '+20 Coins earned!');
         setChallenge(generateCaptchaChallenge());
         onTaskSubmitted?.();
       } finally {
@@ -110,7 +110,7 @@ export const CaptchaModal: React.FC<CaptchaModalProps> = ({
                   {isBn ? 'ক্যাপচা সলভিং (Captcha)' : 'Captcha Solving'}
                 </h3>
                 <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-700 shrink-0">
-                  +৫০ কয়েন
+                  +২০ কয়েন
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">

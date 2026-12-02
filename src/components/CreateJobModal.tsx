@@ -30,18 +30,10 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
 }) => {
   const isBn = language === 'bn';
 
-  // Category minimum reward configuration
-  const CATEGORY_MIN_REWARDS: Record<string, { min: number; label: string; labelEn: string }> = {
-    youtube: { min: 3.5, label: 'ইউটিউব (ভিডিও ওয়াচ, সাবস্ক্রাইব) - ন্যূনতম ৳৩.৫০', labelEn: 'YouTube (Watch, Sub) - Min ৳3.50' },
-    facebook: { min: 2, label: 'ফেসবুক (পেজ লাইক, ফলো, শেয়ার) - ন্যূনতম ৳২.০০', labelEn: 'Facebook (Like, Follow) - Min ৳2.00' },
-    telegram: { min: 2, label: 'টেলিগ্রাম (চ্যানেল/গ্রুপ জয়েন) - ন্যূনতম ৳২.০০', labelEn: 'Telegram (Join Group) - Min ৳2.00' },
-    app: { min: 15, label: 'অ্যাপ ইন্সটল ও রেজিস্ট্রেশন - ন্যূনতম ৳১৫.০০', labelEn: 'App Install & Signup - Min ৳15.00' },
-    review: { min: 10, label: 'গুগল ম্যাপ ও প্লে-স্টোর রিভিউ - ন্যূনতম ৳১০.০০', labelEn: 'Map & Store Review - Min ৳10.00' }
-  };
+  const MIN_WORKER_REWARD = 2;
 
   const [title, setTitle] = useState('');
-  const [platform, setPlatform] = useState('YouTube');
-  const [category, setCategory] = useState<'youtube' | 'facebook' | 'telegram' | 'app' | 'review'>('youtube');
+  const [category, setCategory] = useState('');
   const [targetUrl, setTargetUrl] = useState('');
   
   // Custom instructions start completely empty with clean placeholders
@@ -55,7 +47,7 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
   const [customProofNote, setCustomProofNote] = useState('');
   
   // Budget & Worker calculations (Minimum enforced on submit; allow clearing inputs freely)
-  const [rewardPerWorkerInput, setRewardPerWorkerInput] = useState<string>('3.5');
+  const [rewardPerWorkerInput, setRewardPerWorkerInput] = useState<string>('2');
   const [workerCountInput, setWorkerCountInput] = useState<string>('50');
   const [estimatedTime, setEstimatedTime] = useState('২ মিনিট');
 
@@ -76,16 +68,7 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
   const platformFee = Math.ceil(workerTotal * 0.08); // Strictly 8% fee
   const totalPayable = Math.round((workerTotal + platformFee) * 100) / 100;
 
-  const currentMinReward = CATEGORY_MIN_REWARDS[category]?.min || 2;
-
-  const handleCategoryChange = (newCat: 'youtube' | 'facebook' | 'telegram' | 'app' | 'review') => {
-    setCategory(newCat);
-    setPlatform(newCat.toUpperCase());
-    const minForCat = CATEGORY_MIN_REWARDS[newCat]?.min || 2;
-    if (rewardPerWorker < minForCat) {
-      setRewardPerWorkerInput(String(minForCat));
-    }
-  };
+  const currentMinReward = MIN_WORKER_REWARD;
 
   // Compile full proof instructions from dynamic checkboxes + custom notes
   const buildProofRequirementString = () => {
@@ -108,6 +91,13 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
       return;
     }
 
+    const cleanCategory = category.trim();
+    if (!cleanCategory) {
+      setError(isBn ? 'কাজের প্ল্যাটফর্ম ও ক্যাটাগরি লিখুন' : 'Enter task platform & category');
+      playSound('error');
+      return;
+    }
+
     if (!instructionsText.trim()) {
       setError(isBn ? 'কাজের সঠিক নিয়মাবলী (Instructions) লিখুন' : 'Please provide detailed instructions');
       playSound('error');
@@ -116,8 +106,8 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
 
     if (!rewardPerWorkerInput.trim() || !Number.isFinite(parsedReward) || rewardPerWorker < currentMinReward) {
       setError(isBn 
-        ? `এই ক্যাটাগরির জন্য ন্যূনতম রিওয়ার্ড ৳${currentMinReward} BDT হতে হবে` 
-        : `Minimum reward for this category is ৳${currentMinReward} BDT`);
+        ? `প্রতি ওয়ার্কারের ন্যূনতম রিওয়ার্ড ৳${currentMinReward} BDT হতে হবে` 
+        : `Minimum reward per worker is ৳${currentMinReward} BDT`);
       playSound('error');
       return;
     }
@@ -158,8 +148,8 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
         id: 'user-job-' + Date.now(),
         title: title.trim(),
         titleEn: title.trim(),
-        category,
-        platform,
+        category: cleanCategory,
+        platform: cleanCategory,
         reward: Number(rewardPerWorker),
         estimatedTime,
         completedSlots: 0,
@@ -287,17 +277,15 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
                 <label className="block text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 mb-1">
                   {isBn ? 'প্ল্যাটফর্ম ও ক্যাটাগরি *' : 'Platform & Category *'}
                 </label>
-                <select
+                <input
+                  type="text"
+                  required
+                  maxLength={64}
                   value={category}
-                  onChange={(e) => handleCategoryChange(e.target.value as any)}
-                  className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none font-medium"
-                >
-                  <option value="youtube">YouTube (ভিডিও ওয়াচ, লাইক, সাবস্ক্রাইব - নূন্যতম ৳৩.৫০)</option>
-                  <option value="facebook">Facebook (পেজ ফলো, শেয়ার, লাইক - নূন্যতম ৳২.০০)</option>
-                  <option value="telegram">Telegram (গ্রুপ বা চ্যানেল জয়েন - নূন্যতম ৳২.০০)</option>
-                  <option value="app">App Install (প্লে-স্টোর অ্যাপ ইন্সটল - নূন্যতম ৳১৫.০০)</option>
-                  <option value="review">Reviews & Rating (গুগল ম্যাপ/রিভিউ - নূন্যতম ৳১০.০০)</option>
-                </select>
+                  onChange={(e) => setCategory(e.target.value)}
+                  placeholder={isBn ? 'যেকোনো কাজের ধরন লিখুন (যেমন: YouTube, Facebook, Website Visit...)' : 'Enter task type or platform (e.g. YouTube, Website Visit...)'}
+                  className="w-full min-h-[44px] px-3.5 py-2 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500"
+                />
                 <p className="text-xs text-emerald-600 dark:text-emerald-400 mt-1 font-semibold">
                   {isBn ? `ন্যূনতম অনুমোদিত রিওয়ার্ড: ৳${currentMinReward} BDT` : `Minimum allowed reward: ৳${currentMinReward} BDT`}
                 </p>

@@ -50,7 +50,7 @@ export interface MicroJob {
   id: string;
   title: string;
   titleEn?: string;
-  category: 'youtube' | 'facebook' | 'telegram' | 'app' | 'review';
+  category: string;
   platform: string;
   reward: number;
   estimatedTime: string;
@@ -134,6 +134,7 @@ export interface Transaction {
   titleBn?: string;
   amount: number;
   date: string;
+  createdAtMs?: number;
   status: 'completed' | 'pending' | 'processing' | 'rejected';
   method?: 'bKash Personal' | 'bKash' | 'Nagad' | 'Rocket' | 'Upay';
   account?: string;
@@ -278,4 +279,24 @@ export interface AiSupportAdminConfig {
   updatedBy?: string;
   updatedAtMs?: number;
 }
+
+export interface ReferralRecord {
+  id: string;
+  referrerId: string;
+  referrerName: string;
+  referredUserId: string;
+  referredUserName: string;
+  deviceHash: string;
+  deviceMarkerId: string;
+  suspicionReasons: string[];
+  bonusAmount: number;
+  bonusCredited: boolean;
+  status: 'approved_auto' | 'flagged_pending' | 'approved_admin' | 'rejected';
+  payoutTransactionId?: string;
+  rejectReason?: string;
+  reviewedBy?: string;
+  date: string;
+  createdAtMs?: number;
+}
+
 

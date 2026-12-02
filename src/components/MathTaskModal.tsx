@@ -51,7 +51,7 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
       setIsProcessingReward(true);
 
       try {
-        await onWinMathCoins(50);
+        await onWinMathCoins(20);
 
         if (!isMountedRef.current) return;
 
@@ -60,10 +60,10 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
         setFeedback({
           type: 'success',
           text: isBn
-            ? 'অভিনন্দন! সঠিক উত্তর। +৫০ কয়েন আপনার কয়েন ওয়ালেটে যোগ হয়েছে!'
-            : 'Correct! +50 Coins added to your Coin Wallet!'
+            ? 'অভিনন্দন! সঠিক উত্তর। +২০ কয়েন আপনার কয়েন ওয়ালেটে যোগ হয়েছে!'
+            : 'Correct! +20 Coins added to your Coin Wallet!'
         });
-        onShowToast(isBn ? '+৫০ কয়েন যোগ হয়েছে!' : '+50 Coins earned!');
+        onShowToast(isBn ? '+২০ কয়েন যোগ হয়েছে!' : '+20 Coins earned!');
         setProblem(prev => generateAdditionProblem(prev.id));
         setUserAnswer('');
         onTaskSubmitted?.();
@@ -121,7 +121,7 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
                   {isBn ? 'ম্যাথ টাস্ক (Math Task)' : 'Math Task'}
                 </h3>
                 <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 shrink-0">
-                  +৫০ কয়েন
+                  +২০ কয়েন
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
@@ -282,7 +282,7 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
                   </>
                 ) : (
                   <>
-                    <span>{isBn ? 'উত্তর সাবমিট করুন (+৫০ কয়েন)' : 'Submit Answer (+50 Coins)'}</span>
+                    <span>{isBn ? 'উত্তর সাবমিট করুন (+২০ কয়েন)' : 'Submit Answer (+20 Coins)'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}

@@ -589,8 +589,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <h3 className="text-xl font-black">MicroEarn BD</h3>
           <p className="text-xs text-emerald-100 mt-0.5">
             {isBn
-              ? 'Firebase ক্লাউড অথেনটিকেশন — সকল ডিভাইসে রিয়েল-টাইম সিঙ্ক'
-              : 'Firebase Cloud Auth — Live Real-Time Sync Across Devices'}
+              ? 'সুরক্ষিত ক্লাউড অথেনটিকেশন — সকল ডিভাইসে রিয়েল-টাইম সিঙ্ক'
+              : 'Secure Cloud Auth — Live Real-Time Sync Across Devices'}
           </p>
         </div>
 
@@ -1021,8 +1021,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
                 <span>
                   {isBn
-                    ? 'Firebase Authentication দ্বারা সুরক্ষিত ও গ্লোবাল সিঙ্ককৃত'
-                    : 'Secured & Globally Synced by Firebase Auth'}
+                    ? 'সুরক্ষিত ক্লাউড অথেনটিকেশন দ্বারা সংরক্ষিত ও গ্লোবাল সিঙ্ককৃত'
+                    : 'Secured & Globally Synced by Cloud Auth'}
                 </span>
               </div>
             </div>

@@ -47,8 +47,21 @@ import {
   AdBoxKey,
   TaskAdSlotKey,
   AiSupportProvider,
-  AiSupportAdminConfig
+  AiSupportAdminConfig,
+  ReferralRecord
 } from './types';
+import {
+  computeDeviceFingerprintHash,
+  detectAutomationOrBotIndicators,
+  getOrCreatePersistentDeviceMarkerId,
+  getPendingReferralCode,
+  clearPendingReferralCode,
+  readKnownLocalAccounts,
+  recordKnownLocalAccount,
+  readLastLocalSignupMs,
+  recordLastLocalSignupMs,
+  sanitizeReferralIdentifier
+} from './utils/referralSecurity';
 
 // Initialize Firebase App, Firestore (with provisioned named database ID & auto-detected transport), and Auth
 const app = initializeApp(firebaseConfig);
@@ -423,8 +436,8 @@ export function formatFirebaseAuthErrorMessage(err: unknown, isBn: boolean): str
   }
   if (code === 'auth/operation-not-allowed') {
     return isBn
-      ? 'Firebase Console -> Authentication -> Sign-in method থেকে Google বা Email/Password প্রোভাইডার চালু করুন।'
-      : 'Please enable Google or Email/Password sign-in in Firebase Console -> Authentication -> Sign-in method.';
+      ? 'ক্লাউড অথেনটিকেশন সেটিংস থেকে Google বা Email/Password সাইন-ইন চালু করুন।'
+      : 'Please enable Google or Email/Password sign-in in Cloud Auth settings.';
   }
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request' || code === 'auth/redirect-cancelled-by-user') {
     return isBn
@@ -449,8 +462,8 @@ export function formatFirebaseAuthErrorMessage(err: unknown, isBn: boolean): str
   if (code === 'auth/unauthorized-domain') {
     const host = typeof window !== 'undefined' ? window.location.hostname : '';
     return isBn
-      ? `এই ডোমেইন (${host}) Firebase Console-এ অনুমোদিত নয়। Firebase Authentication -> Settings -> Authorized domains-এ "${host}" যুক্ত করুন।`
-      : `Domain (${host}) is not authorized in Firebase Auth Settings -> Authorized domains.`;
+      ? `এই ডোমেইন (${host}) অনুমোদিত নয়। অনুমোদিত ডোমেইন তালিকায় "${host}" যুক্ত করুন।`
+      : `Domain (${host}) is not listed in Authorized domains.`;
   }
   if (code === 'auth/network-request-failed') {
     return isBn
@@ -535,15 +548,14 @@ async function ensureFirestoreUserProfileInternal(
     const joinedDate =
       'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' });
     const refCode = uid.slice(0, 8).toUpperCase();
-    const storedRef = extra?.referredBy || (typeof window !== 'undefined' ? localStorage.getItem('taskvault_ref') || '' : '');
-    const cleanRef = storedRef.trim().slice(0, 64);
-    const validRef =
-      cleanRef &&
-      cleanRef !== refCode &&
-      cleanRef !== uid &&
-      /^[a-zA-Z0-9_-]{1,64}$/.test(cleanRef)
-        ? cleanRef
-        : '';
+    const rawStoredRef = extra?.referredBy || getPendingReferralCode();
+    const cleanRefInput = sanitizeReferralIdentifier(rawStoredRef);
+
+    let resolvedReferrer: { referrerId: string; referrerName: string } | null = null;
+    if (cleanRefInput && cleanRefInput !== refCode && cleanRefInput !== uid) {
+      resolvedReferrer = await resolveReferrerLookup(cleanRefInput, uid, refCode);
+    }
+    const validReferrerId = resolvedReferrer ? resolvedReferrer.referrerId : '';
 
     const createProfilePayload = () => {
       const batch = writeBatch(db);
@@ -558,7 +570,7 @@ async function ensureFirestoreUserProfileInternal(
         isBlocked: false,
         joinedDate: truncateStr(joinedDate, 80, 'আজ'),
         referralCode: refCode,
-        referredBy: validRef,
+        referredBy: validReferrerId,
         referralsCount: 0,
         referralEarnings: 0,
         createdAt: serverTimestamp(),
@@ -577,22 +589,9 @@ async function ensureFirestoreUserProfileInternal(
     try {
       await createProfilePayload();
       clearPendingSignupProfile();
-
-      // If referred by another user, increment their referral count
-      if (validRef) {
-        try {
-          const referrerDocRef = doc(db, 'users', validRef);
-          const referrerDocSnap = await getDoc(referrerDocRef);
-          if (referrerDocSnap.exists()) {
-            await updateDoc(referrerDocRef, {
-              referralsCount: increment(1),
-              updatedAt: serverTimestamp()
-            });
-          }
-        } catch {
-          // Non-critical referral increment
-        }
-      }
+      await ensureUserReferralCodeMapping(uid, refCode, safeName);
+      await processNewUserReferralAttribution(uid, safeName, resolvedReferrer);
+      clearPendingReferralCode();
 
       return {
         id: uid,
@@ -607,7 +606,7 @@ async function ensureFirestoreUserProfileInternal(
         isBlocked: false,
         joinedDate,
         referralCode: refCode,
-        referredBy: validRef,
+        referredBy: validReferrerId,
         referralsCount: 0,
         referralEarnings: 0
       };
@@ -624,6 +623,9 @@ async function ensureFirestoreUserProfileInternal(
             await new Promise(resolve => setTimeout(resolve, 250));
             await createProfilePayload();
             clearPendingSignupProfile();
+            await ensureUserReferralCodeMapping(uid, refCode, safeName);
+            await processNewUserReferralAttribution(uid, safeName, resolvedReferrer);
+            clearPendingReferralCode();
             return {
               id: uid,
               name: safeName,
@@ -637,7 +639,7 @@ async function ensureFirestoreUserProfileInternal(
               isBlocked: false,
               joinedDate,
               referralCode: refCode,
-              referredBy: validRef,
+              referredBy: validReferrerId,
               referralsCount: 0,
               referralEarnings: 0
             };
@@ -692,9 +694,15 @@ async function ensureFirestoreUserProfileInternal(
     handleFirestoreError(error, OperationType.GET, piiPath);
   }
 
+  const existingName = (profileData.name as string) || fbUser.displayName || 'Member';
+  const existingRefCode = (profileData.referralCode as string) || uid.slice(0, 8).toUpperCase();
+  clearPendingReferralCode();
+  recordKnownLocalAccount(uid);
+  void ensureUserReferralCodeMapping(uid, existingRefCode, existingName);
+
   return {
     id: uid,
-    name: (profileData.name as string) || fbUser.displayName || 'Member',
+    name: existingName,
     phone,
     email,
     role: isBootstrappedAdmin ? 'admin' : 'user',
@@ -706,7 +714,7 @@ async function ensureFirestoreUserProfileInternal(
     blockReason: profileData.blockReason as string | undefined,
     blockedAt: profileData.blockedAt as string | undefined,
     joinedDate: (profileData.joinedDate as string) || 'ভেরিফাইড',
-    referralCode: (profileData.referralCode as string) || uid.slice(0, 8).toUpperCase(),
+    referralCode: existingRefCode,
     referredBy: (profileData.referredBy as string) || undefined,
     referralsCount: Number(profileData.referralsCount || 0),
     referralEarnings: Number(profileData.referralEarnings || 0)
@@ -864,7 +872,7 @@ export async function incrementFirestoreUserCoins(uid: string): Promise<void> {
         throw new Error('INVALID_COINS');
       }
       transaction.update(userRef, {
-        coins: currCoins + 50,
+        coins: currCoins + 20,
         updatedAt: serverTimestamp()
       });
     });
@@ -1630,8 +1638,8 @@ export async function createFirestoreMicroJob(job: MicroJob, authorId: string): 
   const payload: Record<string, unknown> = {
     id,
     title: truncateStr(job.title, 240, 'মাইক্রো জব'),
-    category: job.category,
-    platform: truncateStr(job.platform, 64, 'Social'),
+    category: truncateStr(job.category, 64, 'Custom'),
+    platform: truncateStr(job.platform, 64, 'Custom'),
     reward: Number(rewardVal.toFixed(2)),
     estimatedTime: truncateStr(job.estimatedTime, 64, '২ মিনিট'),
     completedSlots: 0,
@@ -1864,21 +1872,24 @@ export async function adminApproveTaskProofAtomic(
         'মাইক্রো-টাস্ক'
       );
 
-      // 1. Credit exact task reward ONLY to submission.submitterUserId
+      // 1. Verify parent job still has remaining slots (strictly enforce totalSlots cap)
+      if (jobSnap.exists()) {
+        const cSlots = Math.floor(Number(jobSnap.data().completedSlots || 0));
+        const tSlots = Math.max(1, Math.floor(Number(jobSnap.data().totalSlots || 1)));
+        if (cSlots >= tSlots) {
+          throw new Error('এই টাস্কের সকল স্লট (মোট স্লট) ইতিমধ্যে পূর্ণ হয়ে লক রয়েছে! আর অনুমোদন সম্ভব নয়।');
+        }
+        transaction.update(jobRef, {
+          completedSlots: cSlots + 1,
+          updatedAt: serverTimestamp()
+        });
+      }
+
+      // 2. Credit exact task reward ONLY to submission.submitterUserId
       transaction.update(userRef, {
         balance: nextBal,
         updatedAt: serverTimestamp()
       });
-
-      // 2. Increment completedSlots on parent job if active & present
-      if (jobSnap.exists()) {
-        const cSlots = Math.floor(Number(jobSnap.data().completedSlots || 0));
-        const tSlots = Math.max(1, Math.floor(Number(jobSnap.data().totalSlots || 1)));
-        transaction.update(jobRef, {
-          completedSlots: Math.min(tSlots, cSlots + 1),
-          updatedAt: serverTimestamp()
-        });
-      }
 
       // 3. Record ledger transaction for submitterUserId
       transaction.set(txRef, {
@@ -2032,6 +2043,54 @@ export async function createFirestoreTransaction(
     await setDoc(doc(db, 'transactions', id), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+const TRANSACTION_HISTORY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * Safely deletes ONLY expired transaction history log documents older than 30 days
+ * for the authenticated user. Strictly NEVER alters user balance, coins, escrow,
+ * withdrawals, orders, or gift code claim locks.
+ */
+export async function cleanupExpiredUserTransactions(uid: string): Promise<number> {
+  const fbUser = auth.currentUser;
+  if (!fbUser) return 0;
+
+  const isGoogleUser = Boolean(fbUser.providerData?.some(p => p.providerId === 'google.com'));
+  if (!fbUser.emailVerified && !isGoogleUser) return 0;
+
+  const safeUid = sanitizeId(fbUser.uid);
+  if (sanitizeId(uid) !== safeUid) return 0;
+
+  // Give 60 seconds clock-skew margin past 30 days so Firestore request.time rule matches cleanly
+  const cutoffMs = Date.now() - (TRANSACTION_HISTORY_RETENTION_MS + 60_000);
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'transactions'), where('userId', '==', safeUid))
+    );
+    const expiredRefs = snap.docs
+      .filter(d => {
+        const data = d.data();
+        const ts = data.createdAt as { toMillis?: () => number } | undefined;
+        const ms = typeof ts?.toMillis === 'function' ? ts.toMillis() : 0;
+        return ms > 0 && ms < cutoffMs;
+      })
+      .map(d => d.ref);
+
+    if (expiredRefs.length === 0) return 0;
+
+    let deletedCount = 0;
+    for (let i = 0; i < expiredRefs.length; i += 450) {
+      const batch = writeBatch(db);
+      const chunk = expiredRefs.slice(i, i + 450);
+      chunk.forEach(ref => batch.delete(ref));
+      await batch.commit();
+      deletedCount += chunk.length;
+    }
+    return deletedCount;
+  } catch {
+    return 0;
   }
 }
 
@@ -3019,4 +3078,387 @@ export async function saveAiSupportConfigToFirestore(
     handleFirestoreError(error, OperationType.WRITE, 'admin_secrets/ai_support');
   }
 }
+
+// ============================================================================
+// REFERRAL ATTRIBUTION, ANTI-ABUSE DETECTION & ADMIN REFERRAL GUARD
+// ============================================================================
+export async function ensureUserReferralCodeMapping(
+  uid: string,
+  refCode: string,
+  name: string
+): Promise<void> {
+  const fbUser = auth.currentUser;
+  if (!fbUser || fbUser.uid !== uid) return;
+
+  const safeUid = sanitizeId(uid);
+  const safeShortCode = sanitizeId(refCode || uid.slice(0, 8).toUpperCase());
+  const safeName = truncateStr(name, 100, 'MicroEarn Member');
+  const keys = Array.from(new Set([safeUid, safeShortCode].filter(Boolean)));
+
+  for (const codeKey of keys) {
+    try {
+      const codeRef = doc(db, 'referralCodes', codeKey);
+      const snap = await getDocWithOfflineRetry(codeRef);
+      if (!snap.exists()) {
+        await setDoc(codeRef, {
+          id: codeKey,
+          referrerId: safeUid,
+          referrerName: safeName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      } else {
+        const existingData = snap.data();
+        if (existingData.referrerId === safeUid && existingData.referrerName !== safeName) {
+          await updateDoc(codeRef, {
+            referrerName: safeName,
+            updatedAt: serverTimestamp()
+          });
+        }
+      }
+    } catch {
+      // Non-blocking lookup upsert
+    }
+  }
+}
+
+async function resolveReferrerLookup(
+  rawCodeOrUid: string,
+  newUserUid: string,
+  newUserShortCode: string
+): Promise<{ referrerId: string; referrerName: string } | null> {
+  const clean = sanitizeReferralIdentifier(rawCodeOrUid);
+  if (!clean || clean === newUserUid || clean === newUserShortCode) {
+    return null;
+  }
+
+  const candidateIds = Array.from(new Set([clean, clean.toUpperCase()]));
+  for (const key of candidateIds) {
+    try {
+      const codeSnap = await getDocWithOfflineRetry(doc(db, 'referralCodes', key));
+      if (codeSnap.exists()) {
+        const data = codeSnap.data();
+        const referrerId = sanitizeId(String(data.referrerId || ''));
+        if (referrerId && referrerId !== newUserUid) {
+          return {
+            referrerId,
+            referrerName: truncateStr(String(data.referrerName || 'Referrer'), 100, 'Referrer')
+          };
+        }
+      }
+    } catch {
+      // Continue trying candidate keys
+    }
+  }
+
+  return null;
+}
+
+async function processNewUserReferralAttribution(
+  newUserUid: string,
+  newUserName: string,
+  resolvedReferrer: { referrerId: string; referrerName: string } | null
+): Promise<void> {
+  const safeUid = sanitizeId(newUserUid);
+  const safeNewName = truncateStr(newUserName, 100, 'MicroEarn Member');
+  const nowMs = Date.now();
+
+  let deviceHash = 'fp_fallback_device';
+  let deviceMarkerId = 'DEV-FALLBACK';
+  const suspicionReasons: string[] = [];
+
+  try {
+    deviceHash = sanitizeId(await computeDeviceFingerprintHash());
+  } catch {
+    deviceHash = 'fp_fallback_device';
+  }
+  try {
+    deviceMarkerId = sanitizeId(getOrCreatePersistentDeviceMarkerId());
+  } catch {
+    deviceMarkerId = 'DEV-FALLBACK';
+  }
+
+  // 1. Browser local history check (prior accounts on this browser)
+  const knownLocalAccounts = readKnownLocalAccounts().filter(id => id !== safeUid);
+  if (knownLocalAccounts.length > 0) {
+    suspicionReasons.push('multi_account_same_browser_storage');
+  }
+
+  const lastLocalSignupMs = readLastLocalSignupMs();
+  if (lastLocalSignupMs > 0 && nowMs - lastLocalSignupMs < 15 * 60 * 1000) {
+    suspicionReasons.push('rapid_signup_same_browser');
+  }
+
+  // 2. Automation / Bot indicator check
+  const botReasons = detectAutomationOrBotIndicators();
+  for (const reason of botReasons) {
+    if (!suspicionReasons.includes(reason)) {
+      suspicionReasons.push(reason);
+    }
+  }
+
+  // 3. Cross-session device fingerprint registry check & increment
+  try {
+    const deviceRef = doc(db, 'referralDevices', deviceHash);
+    const deviceSnap = await getDocWithOfflineRetry(deviceRef);
+    if (!deviceSnap.exists()) {
+      await setDoc(deviceRef, {
+        id: deviceHash,
+        firstUserId: safeUid,
+        accountCount: 1,
+        lastSignupAtMs: nowMs,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    } else {
+      const devData = deviceSnap.data();
+      const firstUid = String(devData.firstUserId || '');
+      const prevSignupMs = Number(devData.lastSignupAtMs || 0);
+      if (firstUid && firstUid !== safeUid) {
+        suspicionReasons.push('multi_account_same_device_fingerprint');
+      }
+      if (prevSignupMs > 0 && nowMs - prevSignupMs < 15 * 60 * 1000) {
+        suspicionReasons.push('rapid_signup_same_device_fingerprint');
+      }
+      await updateDoc(deviceRef, {
+        accountCount: increment(1),
+        lastSignupAtMs: nowMs,
+        updatedAt: serverTimestamp()
+      });
+    }
+  } catch {
+    // Do not block signup if device counter write fails
+  }
+
+  recordKnownLocalAccount(safeUid);
+  recordLastLocalSignupMs(nowMs);
+
+  // If no valid external referrer exists, no referral record or bonus is created
+  if (!resolvedReferrer || !resolvedReferrer.referrerId || resolvedReferrer.referrerId === safeUid) {
+    return;
+  }
+
+  const referrerId = sanitizeId(resolvedReferrer.referrerId);
+  const referrerName = truncateStr(resolvedReferrer.referrerName, 100, 'Referrer');
+  const referralRef = doc(db, 'referrals', safeUid);
+
+  try {
+    const existingRefSnap = await getDocWithOfflineRetry(referralRef);
+    if (existingRefSnap.exists()) {
+      return; // Strictly prevent duplicate referral attribution for the same new user
+    }
+  } catch {
+    // Proceed cleanly; Firestore rules also block overwrite
+  }
+
+  const dateStr = truncateStr(
+    'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
+    80,
+    'আজ'
+  );
+  const cleanReasons = suspicionReasons.slice(0, 10).map(r => truncateStr(r, 120));
+
+  if (cleanReasons.length === 0) {
+    const txId = sanitizeId(
+      'TX-REF-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(100 + Math.random() * 900)
+    );
+    try {
+      const batch = writeBatch(db);
+      batch.set(referralRef, {
+        id: safeUid,
+        referrerId,
+        referrerName,
+        referredUserId: safeUid,
+        referredUserName: safeNewName,
+        deviceHash,
+        deviceMarkerId,
+        suspicionReasons: [],
+        bonusAmount: 2,
+        bonusCredited: true,
+        status: 'approved_auto',
+        payoutTransactionId: txId,
+        date: dateStr,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      batch.update(doc(db, 'users', referrerId), {
+        balance: increment(2),
+        referralsCount: increment(1),
+        referralEarnings: increment(2),
+        updatedAt: serverTimestamp()
+      });
+      batch.set(doc(db, 'transactions', txId), {
+        id: txId,
+        userId: referrerId,
+        type: 'referral_bonus',
+        title: truncateStr(`রেফারেল বোনাস (+৳২) — ${safeNewName}`, 240),
+        amount: 2,
+        date: dateStr,
+        status: 'completed',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      await batch.commit();
+      return;
+    } catch {
+      // Fallback: if referrer is restricted/blocked or atomic auto-credit fails, hold for admin review
+      cleanReasons.push('referrer_verification_required');
+    }
+  }
+
+  // Suspicious / multi-account / bot referral -> hold cleanly without crediting ৳2
+  try {
+    await setDoc(referralRef, {
+      id: safeUid,
+      referrerId,
+      referrerName,
+      referredUserId: safeUid,
+      referredUserName: safeNewName,
+      deviceHash,
+      deviceMarkerId,
+      suspicionReasons: cleanReasons,
+      bonusAmount: 2,
+      bonusCredited: false,
+      status: 'flagged_pending',
+      date: dateStr,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  } catch (error) {
+    console.warn('Flagged referral log notice:', error);
+  }
+}
+
+export async function adminApproveReferralAtomic(referredUserId: string): Promise<void> {
+  const adminUser = assertAuthorizedAdmin();
+  const safeReferredId = sanitizeId(referredUserId);
+  const referralRef = doc(db, 'referrals', safeReferredId);
+  const adminUid = sanitizeId(adminUser.uid);
+  const txId = sanitizeId(
+    'TX-REF-ADM-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(100 + Math.random() * 900)
+  );
+  const txRef = doc(db, 'transactions', txId);
+
+  try {
+    await runTransaction(db, async transaction => {
+      const refSnap = await transaction.get(referralRef);
+      if (!refSnap.exists()) {
+        throw new Error('REFERRAL_NOT_FOUND');
+      }
+      const refData = refSnap.data();
+      if (refData.status !== 'flagged_pending' || refData.bonusCredited === true) {
+        throw new Error('ALREADY_PROCESSED');
+      }
+
+      const referrerId = sanitizeId(String(refData.referrerId || ''));
+      if (!referrerId || referrerId === safeReferredId) {
+        throw new Error('INVALID_REFERRER');
+      }
+
+      const referrerRef = doc(db, 'users', referrerId);
+      const referrerSnap = await transaction.get(referrerRef);
+      if (!referrerSnap.exists()) {
+        throw new Error('REFERRER_NOT_FOUND');
+      }
+
+      const rData = referrerSnap.data();
+      const currBal = Number(rData.balance || 0);
+      const currCount = Math.floor(Number(rData.referralsCount || 0));
+      const currEarn = Number(rData.referralEarnings || 0);
+      const referredName = truncateStr(String(refData.referredUserName || 'নতুন মেম্বার'), 100);
+      const dateStr = truncateStr(
+        'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
+        80,
+        'আজ'
+      );
+
+      transaction.update(referralRef, {
+        status: 'approved_admin',
+        bonusCredited: true,
+        payoutTransactionId: txId,
+        reviewedBy: adminUid,
+        updatedAt: serverTimestamp()
+      });
+
+      transaction.update(referrerRef, {
+        balance: Number((currBal + 2).toFixed(2)),
+        referralsCount: currCount + 1,
+        referralEarnings: Number((currEarn + 2).toFixed(2)),
+        updatedAt: serverTimestamp()
+      });
+
+      transaction.set(txRef, {
+        id: txId,
+        userId: referrerId,
+        type: 'referral_bonus',
+        title: truncateStr(`রেফারেল বোনাস (+৳২ অ্যাডমিন অনুমোদিত) — ${referredName}`, 240),
+        amount: 2,
+        date: dateStr,
+        status: 'completed',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `referrals/${safeReferredId}`);
+  }
+}
+
+export async function adminRejectReferralAtomic(
+  referredUserId: string,
+  reason = 'মাল্টি-অ্যাকাউন্ট / সন্দেহজনক রেফারেল'
+): Promise<void> {
+  const adminUser = assertAuthorizedAdmin();
+  const safeReferredId = sanitizeId(referredUserId);
+  const referralRef = doc(db, 'referrals', safeReferredId);
+  const adminUid = sanitizeId(adminUser.uid);
+
+  try {
+    await runTransaction(db, async transaction => {
+      const refSnap = await transaction.get(referralRef);
+      if (!refSnap.exists()) {
+        throw new Error('REFERRAL_NOT_FOUND');
+      }
+      const refData = refSnap.data();
+      if (refData.status !== 'flagged_pending') {
+        throw new Error('ALREADY_PROCESSED');
+      }
+
+      transaction.update(referralRef, {
+        status: 'rejected',
+        bonusCredited: false,
+        rejectReason: truncateStr(reason, 300, 'অ্যাডমিন কর্তৃক বাতিল'),
+        reviewedBy: adminUid,
+        updatedAt: serverTimestamp()
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `referrals/${safeReferredId}`);
+  }
+}
+
+export function mapReferralDocToRecord(id: string, data: Record<string, unknown>): ReferralRecord {
+  const createdAtObj = data.createdAt as { toMillis?: () => number } | undefined;
+  return {
+    id: (data.id as string) || id,
+    referrerId: (data.referrerId as string) || '',
+    referrerName: (data.referrerName as string) || 'Referrer',
+    referredUserId: (data.referredUserId as string) || id,
+    referredUserName: (data.referredUserName as string) || 'Member',
+    deviceHash: (data.deviceHash as string) || '',
+    deviceMarkerId: (data.deviceMarkerId as string) || '',
+    suspicionReasons: Array.isArray(data.suspicionReasons)
+      ? (data.suspicionReasons as string[])
+      : [],
+    bonusAmount: Number(data.bonusAmount || 2),
+    bonusCredited: Boolean(data.bonusCredited),
+    status: (data.status as ReferralRecord['status']) || 'flagged_pending',
+    payoutTransactionId: data.payoutTransactionId as string | undefined,
+    rejectReason: data.rejectReason as string | undefined,
+    reviewedBy: data.reviewedBy as string | undefined,
+    date: (data.date as string) || 'আজ',
+    createdAtMs: typeof createdAtObj?.toMillis === 'function' ? createdAtObj.toMillis() : undefined
+  };
+}
+
 

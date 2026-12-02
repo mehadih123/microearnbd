@@ -49,7 +49,7 @@ import {
   Bot
 } from 'lucide-react';
 import { collection, onSnapshot } from 'firebase/firestore';
-import { Product, Order, MicroJob, TaskProofSubmission, Language, UserAccount, WithdrawalRequest, FeedbackItem, SupportMessageItem, GiftCode, AdsConfig, AdBoxKey, TaskAdSlotKey, AiSupportProvider, AiSupportAdminConfig } from '../types';
+import { Product, Order, MicroJob, TaskProofSubmission, Language, UserAccount, WithdrawalRequest, FeedbackItem, SupportMessageItem, GiftCode, AdsConfig, AdBoxKey, TaskAdSlotKey, AiSupportProvider, AiSupportAdminConfig, ReferralRecord } from '../types';
 import { playSound } from '../utils/audio';
 import {
   auth,
@@ -117,6 +117,10 @@ interface AdminDashboardModalProps {
   onUpdateAdminPin?: (newPin: string) => Promise<void> | void;
   adsConfig?: AdsConfig;
   onSaveAdsConfig?: (config: AdsConfig) => Promise<void> | void;
+  // Referral Security & Pending Review
+  referrals?: ReferralRecord[];
+  onApproveReferral?: (referredUserId: string) => Promise<void> | void;
+  onRejectReferral?: (referredUserId: string, reason?: string) => Promise<void> | void;
   language: Language;
 }
 
@@ -158,10 +162,17 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   onUpdateAdminPin,
   adsConfig = DEFAULT_ADS_CONFIG,
   onSaveAdsConfig,
+  referrals = [],
+  onApproveReferral,
+  onRejectReferral,
   language
 }) => {
   const isBn = language === 'bn';
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'active_users' | 'blocked_users' | 'appeals' | 'complaints' | 'support_messages' | 'ads_manager' | 'ai_support_settings' | 'withdrawals' | 'orders' | 'products' | 'jobs_proofs' | 'live_users' | 'gift_codes' | 'history_archive'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'active_users' | 'blocked_users' | 'appeals' | 'complaints' | 'support_messages' | 'ads_manager' | 'ai_support_settings' | 'withdrawals' | 'orders' | 'products' | 'jobs_proofs' | 'live_users' | 'gift_codes' | 'history_archive' | 'referrals'>('dashboard');
+  const [referralFilter, setReferralFilter] = useState<'flagged_pending' | 'approved' | 'rejected' | 'all'>('flagged_pending');
+  const [busyReferralId, setBusyReferralId] = useState<string | null>(null);
+  const [rejectingReferralId, setRejectingReferralId] = useState<string | null>(null);
+  const [referralRejectReason, setReferralRejectReason] = useState<string>('একই ডিভাইস বা সন্দেহজনক মাল্টি-অ্যাকাউন্ট');
 
   // AI Support Settings (admin_secrets/ai_support) Form State
   const [aiSavedStatus, setAiSavedStatus] = useState<AiSupportAdminConfig>(DEFAULT_AI_SUPPORT_CONFIG);
@@ -362,7 +373,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       }
       playSound('success');
       setAdsNotice({
-        text: 'অ্যাড সেটিংস সফলভাবে Firebase-এ সেভ হয়েছে এবং লাইভ সাইটে আপডেট হয়েছে! / Ads settings saved to Firestore & updated live!',
+        text: 'অ্যাড সেটিংস সফলভাবে ক্লাউড স্টোরে সেভ হয়েছে এবং লাইভ সাইটে আপডেট হয়েছে! / Ads settings saved to Cloud Store & updated live!',
         isError: false
       });
     } catch (err: unknown) {
@@ -507,10 +518,12 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const [archivingProofId, setArchivingProofId] = useState<string | null>(null);
   const [orderViewFilter, setOrderViewFilter] = useState<'active' | 'archived'>('active');
   const [proofViewFilter, setProofViewFilter] = useState<'active' | 'archived'>('active');
+  const [jobWorkspaceTab, setJobWorkspaceTab] = useState<'create' | 'list' | 'proofs'>('create');
+  const [deletingJobId, setDeletingJobId] = useState<string | null>(null);
 
   // Admin Manual Micro-Task Form State (Strictly Empty Initial State — Zero Hardcoded Tasks)
   const [newJobTitle, setNewJobTitle] = useState('');
-  const [newJobCategory, setNewJobCategory] = useState<MicroJob['category']>('youtube');
+  const [newJobCategory, setNewJobCategory] = useState('');
   const [newJobTargetUrl, setNewJobTargetUrl] = useState('');
   const [newJobReward, setNewJobReward] = useState('');
   const [newJobSlots, setNewJobSlots] = useState('');
@@ -526,22 +539,15 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     if (!onAdminCreateJob) return;
 
     const cleanTitle = newJobTitle.trim();
+    const cleanCategory = newJobCategory.trim();
     const rewardVal = Number(newJobReward);
     const slotsVal = Math.floor(Number(newJobSlots));
 
-    if (!cleanTitle || !newJobTargetUrl.trim() || !rewardVal || rewardVal < 1 || !slotsVal || slotsVal < 1) {
+    if (!cleanTitle || !cleanCategory || !newJobTargetUrl.trim() || !rewardVal || rewardVal < 1 || !slotsVal || slotsVal < 1) {
       playSound('error');
-      setAdminJobNotice('অনুগ্রহ করে টাস্কের নাম, লিংক, সঠিক রিওয়ার্ড (৳) এবং স্লট সংখ্যা দিন।');
+      setAdminJobNotice('অনুগ্রহ করে টাস্কের নাম, ক্যাটাগরি, লিংক, সঠিক রিওয়ার্ড (৳) এবং স্লট সংখ্যা দিন।');
       return;
     }
-
-    const platformMap: Record<MicroJob['category'], string> = {
-      youtube: 'YouTube',
-      facebook: 'Facebook',
-      telegram: 'Telegram',
-      app: 'App Install',
-      review: 'Review'
-    };
 
     const parsedInstructions = newJobInstructions
       .split('\n')
@@ -553,8 +559,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       const createdJob: MicroJob = {
         id: 'ADM-JOB-' + Date.now().toString(36).toUpperCase(),
         title: cleanTitle,
-        category: newJobCategory,
-        platform: platformMap[newJobCategory] || 'Social',
+        category: cleanCategory,
+        platform: cleanCategory,
         reward: rewardVal,
         estimatedTime: newJobTime.trim() || '২ মিনিট',
         completedSlots: 0,
@@ -568,6 +574,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       await onAdminCreateJob(createdJob);
       playSound('success');
       setNewJobTitle('');
+      setNewJobCategory('');
       setNewJobTargetUrl('');
       setNewJobReward('');
       setNewJobSlots('');
@@ -886,6 +893,9 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const activeSupportMessages = supportMessages.filter(m => !m.archived);
   const archivedSupportMessages = supportMessages.filter(m => Boolean(m.archived));
   const newSupportMessagesCount = activeSupportMessages.filter(m => m.status === 'new').length;
+  const pendingFlaggedReferrals = referrals.filter(r => r.status === 'flagged_pending');
+  const approvedReferrals = referrals.filter(r => r.status === 'approved_auto' || r.status === 'approved_admin');
+  const rejectedReferrals = referrals.filter(r => r.status === 'rejected');
   const totalArchivedCount =
     processedWithdrawals.length +
     archivedProofs.length +
@@ -1126,8 +1136,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       playSound('success');
       setProdSuccess(
         isUpdate
-          ? `পণ্য "${savedTitle}" সফলভাবে Firebase-এ আপডেট হয়েছে ও প্রোডাক্ট লিস্টে রিফ্রেশ হয়েছে!`
-          : `নতুন পণ্য "${savedTitle}" সফলভাবে Firebase স্টোরে পাবলিশ হয়েছে!`
+          ? `পণ্য "${savedTitle}" সফলভাবে ক্লাউড স্টোরে আপডেট হয়েছে ও প্রোডাক্ট লিস্টে রিফ্রেশ হয়েছে!`
+          : `নতুন পণ্য "${savedTitle}" সফলভাবে ক্লাউড স্টোরে পাবলিশ হয়েছে!`
       );
       setIsEditingProduct(false);
       setEditingProdId(null);
@@ -1145,7 +1155,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       setProdError(
         msg && !msg.startsWith('{')
           ? msg
-          : 'Firebase-এ পণ্য সেভ/আপডেট করতে সমস্যা হয়েছে! অনুগ্রহ করে ইন্টারনেট এবং অ্যাডমিন জিমেইল সেশন যাচাই করে আবার চেষ্টা করুন।'
+          : 'ক্লাউড স্টোরে পণ্য সেভ/আপডেট করতে সমস্যা হয়েছে! অনুগ্রহ করে ইন্টারনেট এবং অ্যাডমিন জিমেইল সেশন যাচাই করে আবার চেষ্টা করুন।'
       );
     } finally {
       setIsSavingProduct(false);
@@ -1289,7 +1299,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
                     মাস্টার কন্ট্রোল ও ব্যবস্থাপনা (Admin Management Actions)
                   </h4>
-                  <span className="text-[11px] text-purple-400 font-medium">১৪টি প্রধান বিভাগ</span>
+                  <span className="text-[11px] text-purple-400 font-medium">১৫টি প্রধান বিভাগ</span>
                 </div>
 
                 <div className="flex flex-col w-full space-y-2.5">
@@ -1564,7 +1574,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                             ৯. ডাইনামিক গিফট কোড ও প্রোমো ম্যানেজমেন্ট (Gift Codes)
                           </h4>
                           <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-500 text-slate-950 font-black">
-                            Firebase Live
+                            Live Sync
                           </span>
                         </div>
                         <p className="text-xs text-slate-400 mt-0.5">
@@ -1629,7 +1639,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                           </span>
                         </div>
                         <p className="text-xs text-slate-400 mt-0.5">
-                          সরাসরি অ্যাডমিন প্যানেলের সিক্রেট মাস্টার পিন পরিবর্তন করে Firebase ক্লাউডে সংরক্ষণ করুন
+                          সরাসরি অ্যাডমিন প্যানেলের সিক্রেট মাস্টার পিন পরিবর্তন করে ক্লাউড স্টোরেজে সংরক্ষণ করুন
                         </p>
                       </div>
                     </div>
@@ -1760,6 +1770,40 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                     </div>
                   </button>
 
+                  {/* 15. Referral Security & Pending Review (Referral Guard) */}
+                  <button
+                    onClick={() => { playSound('click'); setActiveTab('referrals'); }}
+                    className="w-full p-4 rounded-2xl bg-gradient-to-r from-rose-950/40 via-slate-800/90 to-amber-950/30 hover:bg-slate-800 border border-rose-500/40 hover:border-rose-400 text-left transition-all cursor-pointer group flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 shadow-sm"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-11 h-11 rounded-2xl bg-rose-500/20 border border-rose-500/50 text-rose-300 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                        <ShieldCheck className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="font-extrabold text-sm sm:text-base text-white group-hover:text-rose-300 transition-colors">
+                            ১৫. রেফারেল সিকিউরিটি ও পেন্ডিং রিভিউ (Referral Guard)
+                          </h4>
+                          {pendingFlaggedReferrals.length > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] bg-rose-500 text-white font-black animate-pulse">
+                              হোল্ড {pendingFlaggedReferrals.length} টি
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          সন্দেহজনক মাল্টি-অ্যাকাউন্ট / একই ডিভাইস বা বট রেফারেল যাচাই করে ৳২.০০ বোনাস অনুমোদন বা বাতিল করুন
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="px-3 py-1 rounded-full bg-rose-950 border border-rose-700 text-rose-300 text-xs font-bold font-mono">
+                        {pendingFlaggedReferrals.length} পেন্ডিং • {referrals.length} মোট
+                      </span>
+                      <span className="text-slate-500 group-hover:text-rose-400 text-lg transition-transform group-hover:translate-x-1">→</span>
+                    </div>
+                  </button>
+
                 </div>
               </div>
 
@@ -1798,7 +1842,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
                     <Trash2 className="w-4 h-4 text-rose-400" />
-                    <span className="font-bold text-xs sm:text-sm text-white">Firebase ডেটাবেস ইউজার ক্লিনআপ (Old User Accounts Cleanup)</span>
+                    <span className="font-bold text-xs sm:text-sm text-white">ক্লাউড ডেটাবেস ইউজার ক্লিনআপ (Old User Accounts Cleanup)</span>
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30">
                       নিরাপদ মুছুন
                     </span>
@@ -1840,7 +1884,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                     onClick={() => { playSound('click'); setConfirmCleanupUsers(true); }}
                     disabled={isCleaningUsers}
                     className="min-h-[44px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-rose-600/30 shrink-0 cursor-pointer transition-all"
-                    title="পুরোনো টেস্ট ইউজার অ্যাকাউন্টগুলো ফায়ারবেস থেকে মুছে দিন"
+                    title="পুরোনো টেস্ট ইউজার অ্যাকাউন্টগুলো ক্লাউড স্টোর থেকে মুছে দিন"
                   >
                     <Trash2 className="w-4 h-4" />
                     <span>{isCleaningUsers ? 'ক্লিনআপ হচ্ছে...' : 'পুরাতন ইউজার ডাটা ডিলিট করুন'}</span>
@@ -3321,7 +3365,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       <Save className="w-4 h-4" />
                       <span>
                         {isSavingProduct
-                          ? 'Firebase-এ সেভ হচ্ছে...'
+                          ? 'ক্লাউড স্টোরে সেভ হচ্ছে...'
                           : editingProdId
                             ? 'আপডেট সেভ করুন'
                             : 'পণ্য পাবলিশ করুন'}
@@ -3414,9 +3458,57 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
           {/* TAB 8: MICRO-TASKS MANAGEMENT (ADMIN CREATE / DELETE) & WORKER PROOFS */}
           {activeTab === 'jobs_proofs' && (
-            <div className="space-y-6">
+            <div className="space-y-5">
 
-              {/* Section 0: Admin Manual Micro-Task Creation (Zero Hardcoded Tasks) */}
+              {/* Top Side-by-Side Sub-Tabs inside Micro-Task & Proof Review */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2 rounded-2xl bg-slate-900/90 border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => { playSound('click'); setJobWorkspaceTab('create'); }}
+                  className={`min-h-[42px] px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                    jobWorkspaceTab === 'create'
+                      ? 'bg-blue-600 text-white shadow-md shadow-blue-600/25'
+                      : 'bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>নতুন কাজ যোগ করুন</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => { playSound('click'); setJobWorkspaceTab('list'); }}
+                  className={`min-h-[42px] px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                    jobWorkspaceTab === 'list'
+                      ? 'bg-cyan-600 text-white shadow-md shadow-cyan-600/25'
+                      : 'bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <Layers className="w-4 h-4 shrink-0" />
+                  <span>সকল মাইক্রো-টাস্ক তালিকা ({jobs.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => { playSound('click'); setJobWorkspaceTab('proofs'); }}
+                  className={`min-h-[42px] px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                    jobWorkspaceTab === 'proofs'
+                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
+                      : 'bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>টাস্ক সাবমিশন ও প্রুফ যাচাই</span>
+                  {pendingProofs.length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-400 text-slate-950 font-mono">
+                      {pendingProofs.length}
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {/* SUB-TAB 1: Admin Manual Micro-Task Creation (Zero Hardcoded Tasks) */}
+              {jobWorkspaceTab === 'create' && (
               <div className="p-5 rounded-2xl bg-slate-900 border border-blue-500/30 space-y-4">
                 <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
                   <div className="flex items-center gap-2">
@@ -3454,17 +3546,15 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
                   <div>
                     <label className="block font-bold text-slate-300 mb-1">ক্যাটাগরি *</label>
-                    <select
+                    <input
+                      type="text"
+                      required
+                      maxLength={64}
                       value={newJobCategory}
-                      onChange={(e) => setNewJobCategory(e.target.value as MicroJob['category'])}
+                      onChange={(e) => setNewJobCategory(e.target.value)}
+                      placeholder="যেকোনো ক্যাটাগরি লিখুন..."
                       className="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none focus:border-blue-500"
-                    >
-                      <option value="youtube">YouTube</option>
-                      <option value="facebook">Facebook</option>
-                      <option value="telegram">Telegram</option>
-                      <option value="app">App Install</option>
-                      <option value="review">Review</option>
-                    </select>
+                    />
                   </div>
 
                   <div className="sm:col-span-2">
@@ -3556,8 +3646,10 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                   </div>
                 </form>
               </div>
+              )}
 
-              {/* Section 1: All Micro-Tasks List (Clean Empty State when 0 Tasks) */}
+              {/* SUB-TAB 2: All Micro-Tasks List (Slot Lock + Global Delete) */}
+              {jobWorkspaceTab === 'list' && (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="font-bold text-sm sm:text-base text-white flex items-center gap-2">
@@ -3610,11 +3702,18 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
                 {jobs.length === 0 ? (
                   <div className="text-center py-8 text-slate-400 bg-slate-800/40 rounded-xl text-xs border border-dashed border-slate-700">
-                    কোনো মাইক্রো-টাস্ক নেই। উপরের ফর্ম থেকে যেকোনো সময় নতুন টাস্ক যোগ করুন।
+                    কোনো মাইক্রো-টাস্ক নেই। "নতুন কাজ যোগ করুন" ট্যাব থেকে যেকোনো সময় নতুন টাস্ক যোগ করুন।
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {jobs.map((job) => (
+                    {jobs.map((job) => {
+                      const isSlotsFull = job.completedSlots >= job.totalSlots;
+                      const pendingCountForJob = proofs.filter(
+                        p => p.jobId === job.id && p.status === 'pending'
+                      ).length;
+                      const isDeletingThis = deletingJobId === job.id;
+
+                      return (
                       <div
                         key={job.id}
                         className="p-4 rounded-2xl bg-slate-800/80 border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-4"
@@ -3623,7 +3722,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-sm text-white">{job.title}</span>
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900 text-cyan-300 border border-slate-700">
-                              {job.platform}
+                              {job.category || job.platform}
                             </span>
                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                               job.status === 'active'
@@ -3634,17 +3733,25 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                             }`}>
                               {job.status === 'active' ? 'সক্রিয় (Live)' : job.status === 'rejected' ? 'বাতিল' : 'পেন্ডিং'}
                             </span>
+                            {isSlotsFull && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1">
+                                <Lock className="w-3 h-3" />
+                                <span>স্লট পূর্ণ · লকড</span>
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs text-slate-400">
-                            রিওয়ার্ড: <strong className="text-emerald-400">৳{job.reward}</strong> • স্লট: {job.completedSlots}/{job.totalSlots}
+                            রিওয়ার্ড: <strong className="text-emerald-400">৳{job.reward}</strong> • স্লট: <strong className={isSlotsFull ? 'text-amber-300' : 'text-white'}>{job.completedSlots}/{job.totalSlots}</strong>
+                            {pendingCountForJob > 0 ? ` • পেন্ডিং রিভিউ: ${pendingCountForJob} টি` : ''}
                             {job.paymentTrxId ? ` • TrxID: ${job.paymentTrxId}` : ''}
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
                           {job.status === 'pending_admin_approval' && (
                             <>
                               <button
+                                type="button"
                                 onClick={() => { playSound('success'); onApproveUserJob(job.id); }}
                                 className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1 cursor-pointer"
                               >
@@ -3652,6 +3759,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                 <span>অনুমোদন</span>
                               </button>
                               <button
+                                type="button"
                                 onClick={() => { playSound('error'); onRejectUserJob(job.id); }}
                                 className="px-3 py-1.5 rounded-xl bg-rose-600/30 hover:bg-rose-600 text-rose-300 hover:text-white font-bold text-xs cursor-pointer"
                               >
@@ -3662,25 +3770,36 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                           {onAdminDeleteJob && (
                             <button
                               type="button"
-                              onClick={() => {
+                              disabled={isDeletingThis}
+                              onClick={async () => {
+                                setDeletingJobId(job.id);
                                 playSound('click');
-                                onAdminDeleteJob(job.id);
+                                try {
+                                  await onAdminDeleteJob(job.id);
+                                  playSound('success');
+                                } finally {
+                                  setDeletingJobId(null);
+                                }
                               }}
-                              className="p-2 rounded-xl bg-rose-950/60 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-800 transition-colors cursor-pointer"
-                              title="টাস্কটি মুছে ফেলুন"
+                              className="px-3 py-1.5 rounded-xl bg-rose-950/70 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-800 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                              title="টাস্কটি স্থায়ীভাবে ডিলেট করুন"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
+                              <span>{isDeletingThis ? 'মুছছে...' : 'ডিলেট'}</span>
                             </button>
                           )}
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
+              )}
 
-              {/* Section 2: Worker Proofs — Active Review Queue & Approved/Archived Section */}
-              <div className="space-y-3 pt-4 border-t border-slate-800">
+              {/* SUB-TAB 3: Worker Proofs — Active Review Queue & Approved/Archived Section */}
+              {jobWorkspaceTab === 'proofs' && (
+              <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="font-bold text-sm sm:text-base text-white flex items-center gap-2 flex-wrap">
                     <CheckCircle2 className="w-4 h-4 text-indigo-400 shrink-0" />
@@ -3802,7 +3921,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                 ) : activeProofs.length === 0 ? (
                   <div className="text-center py-8 text-slate-400 bg-slate-800/40 rounded-2xl text-xs border border-dashed border-slate-700">
                     {archivedProofs.length > 0
-                      ? 'সকল অনুমোদিত/রিভিউকৃত সাবমিশন আর্কাইভে সংরক্ষিত রয়েছে। নতুন সাবমিশন এলে এখানে দেখা যাবে।'
+                      ? 'সকল অনুমোদিত/রিভিউকৃত সাবমিশন আর্কাইভ ও হিস্ট্রি আর্কাইভে সংরক্ষিত রয়েছে। নতুন সাবমিশন এলে এখানে দেখা যাবে।'
                       : 'বর্তমানে কোনো অ্যাক্টিভ টাস্ক সাবমিশন জমা নেই'}
                   </div>
                 ) : (
@@ -3891,10 +4010,10 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                             }
                                           }}
                                           className="px-3 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600 text-cyan-300 hover:text-white border border-cyan-500/40 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
-                                          title="রিভিউকৃত সাবমিশনটি আর্কাইভে পাঠান"
+                                          title="রিভিউকৃত সাবমিশনটি আর্কাইভ ও হিস্ট্রি আর্কাইভে পাঠান"
                                         >
                                           <Archive className="w-3.5 h-3.5" />
-                                          <span>{isBusy ? 'আর্কাইভ হচ্ছে...' : 'আর্কাইভ (Archive)'}</span>
+                                          <span>{isBusy ? 'আর্কাইভ হচ্ছে...' : 'আর্কাইভে রাখুন'}</span>
                                         </button>
                                       )}
                                     </div>
@@ -3978,7 +4097,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                   className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600 text-cyan-300 hover:text-white border border-cyan-500/40 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
                                 >
                                   <Archive className="w-3.5 h-3.5" />
-                                  <span>{isBusy ? 'আর্কাইভ হচ্ছে...' : 'আর্কাইভ (Archive)'}</span>
+                                  <span>{isBusy ? 'আর্কাইভ হচ্ছে...' : 'আর্কাইভে রাখুন'}</span>
                                 </button>
                               )}
                             </div>
@@ -3989,6 +4108,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                   </>
                 )}
               </div>
+              )}
             </div>
           )}
 
@@ -4007,7 +4127,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                         ডাইনামিক গিফট কোড ম্যানেজমেন্ট
                       </h3>
                       <span className="text-[10px] bg-amber-500 text-slate-950 font-black px-2 py-0.5 rounded-full">
-                        Firebase Live
+                        Live Sync
                       </span>
                     </div>
                     <p className="text-xs text-slate-300 mt-0.5">
@@ -5822,6 +5942,257 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                 </button>
               </div>
             </form>
+          )}
+
+          {/* TAB 15: REFERRAL SECURITY & PENDING REVIEW (REFERRAL GUARD) */}
+          {activeTab === 'referrals' && (
+            <div className="space-y-4">
+              {/* Header */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-rose-950/50 via-slate-800/90 to-amber-950/30 border border-rose-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-rose-500/20 border border-rose-500/50 text-rose-300 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3 className="font-black text-sm sm:text-base text-white">
+                      রেফারেল সিকিউরিটি ও পেন্ডিং রিভিউ (Referral Anti-Fraud Queue)
+                    </h3>
+                    <p className="text-xs text-slate-300 mt-1">
+                      ক্লিন রেফারেল অটোমেটিক ৳২.০০ পায়। একই ডিভাইস/ব্রাউজার, দ্রুত একাধিক অ্যাকাউন্ট বা বট সিগন্যাল ধরা পড়লে তা এখানে হোল্ড থাকে।
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs font-mono">
+                  <span className="px-3 py-1.5 rounded-xl bg-rose-950 border border-rose-700 text-rose-300 font-bold">
+                    হোল্ড: {pendingFlaggedReferrals.length}
+                  </span>
+                  <span className="px-3 py-1.5 rounded-xl bg-emerald-950 border border-emerald-700 text-emerald-300 font-bold">
+                    অনুমোদিত: {approvedReferrals.length}
+                  </span>
+                  <span className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 font-bold">
+                    বাতিল: {rejectedReferrals.length}
+                  </span>
+                </div>
+              </div>
+
+              {/* Filter Sub-Tabs */}
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    { key: 'flagged_pending', label: `হোল্ড / রিভিউ পেন্ডিং (${pendingFlaggedReferrals.length})` },
+                    { key: 'approved', label: `অনুমোদিত (${approvedReferrals.length})` },
+                    { key: 'rejected', label: `বাতিলকৃত (${rejectedReferrals.length})` },
+                    { key: 'all', label: `সকল (${referrals.length})` }
+                  ] as const
+                ).map(tabItem => (
+                  <button
+                    key={tabItem.key}
+                    type="button"
+                    onClick={() => { playSound('click'); setReferralFilter(tabItem.key); }}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                      referralFilter === tabItem.key
+                        ? 'bg-rose-600 border-rose-500 text-white shadow-md shadow-rose-600/25'
+                        : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {tabItem.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Records List */}
+              {(() => {
+                const visibleList = referrals.filter(item => {
+                  if (referralFilter === 'flagged_pending') return item.status === 'flagged_pending';
+                  if (referralFilter === 'approved') return item.status === 'approved_auto' || item.status === 'approved_admin';
+                  if (referralFilter === 'rejected') return item.status === 'rejected';
+                  return true;
+                });
+
+                const reasonLabels: Record<string, string> = {
+                  multi_account_same_device_fingerprint: 'একই ডিভাইস ফিঙ্গারপ্রিন্টে একাধিক অ্যাকাউন্ট',
+                  multi_account_same_browser_storage: 'একই ব্রাউজারে পূর্বের অ্যাকাউন্ট পাওয়া গেছে',
+                  rapid_signup_same_device_fingerprint: 'একই ডিভাইসে খুব দ্রুত একাধিক সাইন-আপ',
+                  rapid_signup_same_browser: 'একই ব্রাউজারে দ্রুত সাইন-আপ প্যাটার্ন',
+                  automated_webdriver_detected: 'অটোমেটেড ওয়েবড্রাইভার / বট শনাক্ত',
+                  headless_automation_user_agent: 'হেডলেস / অটোমেশন ব্রাউজার শনাক্ত',
+                  missing_browser_languages: 'ব্রাউজার ল্যাঙ্গুয়েজ সিগন্যাল অনুপস্থিত',
+                  invalid_screen_dimensions: 'অস্বাভাবিক স্ক্রিন রেজোলিউশন (বট সন্দেহ)',
+                  referrer_verification_required: 'রেফারার অ্যাকাউন্ট যাচাই প্রয়োজন'
+                };
+
+                if (visibleList.length === 0) {
+                  return (
+                    <div className="p-10 text-center rounded-2xl bg-slate-800/40 border border-slate-700/70 text-slate-400 text-xs">
+                      এই ক্যাটাগরিতে কোনো রেফারেল রেকর্ড পাওয়া যায়নি।
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="space-y-3">
+                    {visibleList.map(rec => {
+                      const isPending = rec.status === 'flagged_pending';
+                      const isBusy = busyReferralId === rec.referredUserId;
+                      return (
+                        <div
+                          key={rec.id}
+                          className={`p-4 rounded-2xl border space-y-3 ${
+                            isPending
+                              ? 'bg-rose-950/20 border-rose-500/40'
+                              : rec.status === 'rejected'
+                                ? 'bg-slate-800/60 border-slate-700'
+                                : 'bg-emerald-950/20 border-emerald-500/30'
+                          }`}
+                        >
+                          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                                    rec.status === 'flagged_pending'
+                                      ? 'bg-rose-500 text-white'
+                                      : rec.status === 'rejected'
+                                        ? 'bg-slate-700 text-slate-300'
+                                        : 'bg-emerald-500 text-slate-950'
+                                  }`}
+                                >
+                                  {rec.status === 'flagged_pending'
+                                    ? 'হোল্ড (রিভিউ পেন্ডিং)'
+                                    : rec.status === 'approved_auto'
+                                      ? 'ক্লিন • অটো অনুমোদিত'
+                                      : rec.status === 'approved_admin'
+                                        ? 'অ্যাডমিন অনুমোদিত'
+                                        : 'বাতিলকৃত'}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 border border-amber-500/40 text-amber-300 font-mono">
+                                  বোনাস: ৳{Number(rec.bonusAmount || 2).toFixed(2)} {rec.bonusCredited ? '✓ ক্রেডিট হয়েছে' : '• হোল্ড'}
+                                </span>
+                                <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                                  <Clock className="w-3 h-3" />
+                                  {rec.date}
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
+                                <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-700/80">
+                                  <div className="text-[10px] text-slate-400">রেফারার (যিনি বোনাস পাবেন)</div>
+                                  <div className="font-bold text-white truncate">{rec.referrerName}</div>
+                                  <div className="text-[10px] font-mono text-emerald-400 truncate">ID: {rec.referrerId}</div>
+                                </div>
+                                <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-700/80">
+                                  <div className="text-[10px] text-slate-400">নতুন ইউজার (রেফার্ড অ্যাকাউন্ট)</div>
+                                  <div className="font-bold text-white truncate">{rec.referredUserName}</div>
+                                  <div className="text-[10px] font-mono text-cyan-400 truncate">UID: {rec.referredUserId}</div>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Actions */}
+                            {isPending && (
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={async () => {
+                                    if (!onApproveReferral) return;
+                                    setBusyReferralId(rec.referredUserId);
+                                    try {
+                                      await onApproveReferral(rec.referredUserId);
+                                    } finally {
+                                      setBusyReferralId(null);
+                                    }
+                                  }}
+                                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                                >
+                                  <CheckCircle2 className="w-4 h-4" />
+                                  <span>{isBusy ? 'প্রসেস হচ্ছে...' : 'অনুমোদন (+৳২.০০)'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    playSound('click');
+                                    setRejectingReferralId(
+                                      rejectingReferralId === rec.referredUserId ? null : rec.referredUserId
+                                    );
+                                  }}
+                                  className="px-3.5 py-2 rounded-xl bg-rose-600/90 hover:bg-rose-600 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                                >
+                                  <XCircle className="w-4 h-4" />
+                                  <span>বাতিল</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Device Fingerprint & Suspicion Details */}
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-slate-700/60 text-[11px] text-slate-300">
+                            <div className="flex items-center gap-2 font-mono text-slate-400 flex-wrap">
+                              <Smartphone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                              <span>FP: {rec.deviceHash || '—'}</span>
+                              <span>•</span>
+                              <span>Marker: {rec.deviceMarkerId || '—'}</span>
+                            </div>
+
+                            {rec.rejectReason && (
+                              <span className="text-rose-300 font-semibold">
+                                বাতিলের কারণ: {rec.rejectReason}
+                              </span>
+                            )}
+                          </div>
+
+                          {rec.suspicionReasons && rec.suspicionReasons.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {rec.suspicionReasons.map((reason, idx) => (
+                                <span
+                                  key={idx}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-950/80 border border-rose-500/40 text-rose-200 text-[11px] font-semibold"
+                                >
+                                  <AlertTriangle className="w-3 h-3 text-rose-400 shrink-0" />
+                                  {reasonLabels[reason] || reason}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Inline Reject Confirmation */}
+                          {isPending && rejectingReferralId === rec.referredUserId && (
+                            <div className="p-3 rounded-xl bg-slate-900 border border-rose-500/40 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                              <input
+                                type="text"
+                                value={referralRejectReason}
+                                onChange={e => setReferralRejectReason(e.target.value)}
+                                placeholder="বাতিলের কারণ লিখুন..."
+                                className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white outline-none focus:border-rose-500"
+                              />
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={async () => {
+                                  if (!onRejectReferral) return;
+                                  setBusyReferralId(rec.referredUserId);
+                                  try {
+                                    await onRejectReferral(rec.referredUserId, referralRejectReason);
+                                    setRejectingReferralId(null);
+                                  } finally {
+                                    setBusyReferralId(null);
+                                  }
+                                }}
+                                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-bold text-xs cursor-pointer"
+                              >
+                                {isBusy ? 'বাতিল হচ্ছে...' : 'নিশ্চিত বাতিল'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
           )}
 
         </div>

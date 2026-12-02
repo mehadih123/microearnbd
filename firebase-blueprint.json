@@ -75,6 +75,20 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "referralCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "referredBy": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "referralsCount": {
+          "type": "number"
+        },
+        "referralEarnings": {
+          "type": "number"
+        },
         "lastGiftClaimCode": {
           "type": "string",
           "minLength": 1,
@@ -264,8 +278,8 @@
         },
         "category": {
           "type": "string",
-          "enum": ["youtube", "facebook", "telegram", "app", "review"],
-          "maxLength": 24
+          "minLength": 1,
+          "maxLength": 64
         },
         "platform": {
           "type": "string",
@@ -1282,6 +1296,177 @@
         }
       },
       "required": ["id", "enabled", "provider", "hasKey", "updatedBy", "updatedAt"]
+    },
+    "ReferralCodeLookup": {
+      "title": "ReferralCodeLookup",
+      "description": "Non-PII lookup mapping a user's referral code or UID to their referrerId.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referrerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referrerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "referrerId", "referrerName", "createdAt", "updatedAt"]
+    },
+    "ReferralDevice": {
+      "title": "ReferralDevice",
+      "description": "Non-PII device fingerprint counter used to detect multi-account referral abuse.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "firstUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountCount": {
+          "type": "integer"
+        },
+        "lastSignupAtMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "firstUserId", "accountCount", "lastSignupAtMs", "createdAt", "updatedAt"]
+    },
+    "ReferralRecord": {
+      "title": "ReferralRecord",
+      "description": "Deterministic per-referred-user attribution and anti-fraud audit record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referrerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referrerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "referredUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referredUserName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "deviceHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deviceMarkerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "suspicionReasons": {
+          "type": "array"
+        },
+        "bonusAmount": {
+          "type": "number"
+        },
+        "bonusCredited": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["approved_auto", "flagged_pending", "approved_admin", "rejected"],
+          "maxLength": 24
+        },
+        "payoutTransactionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rejectReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "referrerId",
+        "referrerName",
+        "referredUserId",
+        "referredUserName",
+        "deviceHash",
+        "deviceMarkerId",
+        "suspicionReasons",
+        "bonusAmount",
+        "bonusCredited",
+        "status",
+        "date",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1348,6 +1533,18 @@
     "/admin_secrets/{secretId}": {
       "schema": "AiSupportSecretConfig",
       "description": "Admin-only API key and provider secrets strictly locked to Admin access."
+    },
+    "/referralCodes/{codeId}": {
+      "schema": "ReferralCodeLookup",
+      "description": "Non-PII lookup resolving a referral code or user ID to referrerId."
+    },
+    "/referralDevices/{deviceHash}": {
+      "schema": "ReferralDevice",
+      "description": "Device fingerprint counter for multi-account referral fraud detection."
+    },
+    "/referrals/{referredUserId}": {
+      "schema": "ReferralRecord",
+      "description": "Per-referred-user referral attribution and Admin review queue."
     }
   }
 }

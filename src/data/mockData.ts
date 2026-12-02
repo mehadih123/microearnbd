@@ -22,7 +22,7 @@ export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   {
     id: 'notif-welcome',
     title: 'MicroEarn BD তে স্বাগতম!',
-    message: 'ম্যাথ টাস্ক ও কুইজ জব সমাধান করে ৫০ কয়েন করে আয় করুন এবং ১,০০০ কয়েনে ৳১.০০ মূল ওয়ালেটে কনভার্ট করুন।',
+    message: 'ম্যাথ টাস্ক ও কুইজ জব সমাধান করে ২০ কয়েন করে আয় করুন এবং ১,০০০ কয়েনে ৳১.০০ মূল ওয়ালেটে কনভার্ট করুন।',
     time: 'এইমাত্র',
     type: 'earning',
     read: false

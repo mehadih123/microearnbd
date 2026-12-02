@@ -276,7 +276,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 উত্তোলন রিকোয়েস্ট সফল!
               </h4>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                আপনার Firebase অ্যাকাউন্ট যাচাই সম্পন্ন হয়েছে। অল্প সময়ের মধ্যে বিকাশ একাউন্টে টাকা পৌঁছাবে।
+                আপনার অ্যাকাউন্ট যাচাই সম্পন্ন হয়েছে। অল্প সময়ের মধ্যে বিকাশ একাউন্টে টাকা পৌঁছাবে।
               </p>
             </div>
 
@@ -514,7 +514,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
                 <p className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                  <span>সঠিক Firebase পাসওয়ার্ড ছাড়া ক্যাশআউট প্রত্যাখ্যান করা হবে</span>
+                  <span>সঠিক অ্যাকাউন্ট পাসওয়ার্ড ছাড়া ক্যাশআউট প্রত্যাখ্যান করা হবে</span>
                 </p>
               </div>
             ) : (

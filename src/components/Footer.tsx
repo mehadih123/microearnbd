@@ -126,7 +126,7 @@ export const Footer: React.FC<FooterProps> = ({
                   onClick={() => { playSound('click'); if (onOpenMathTask) onOpenMathTask(); }} 
                   className="hover:text-emerald-600 transition-colors cursor-pointer"
                 >
-                  {isBn ? 'ম্যাথ টাস্ক (+৫০ কয়েন)' : 'Math Task (+50 Coins)'}
+                  {isBn ? 'ম্যাথ টাস্ক (+২০ কয়েন)' : 'Math Task (+20 Coins)'}
                 </button>
               </li>
               <li>
@@ -134,7 +134,7 @@ export const Footer: React.FC<FooterProps> = ({
                   onClick={() => { playSound('click'); if (onOpenQuizJob) onOpenQuizJob(); }} 
                   className="hover:text-emerald-600 transition-colors cursor-pointer"
                 >
-                  {isBn ? 'কুইজ জব (+৫০ কয়েন)' : 'Quiz Job (+50 Coins)'}
+                  {isBn ? 'কুইজ জব (+২০ কয়েন)' : 'Quiz Job (+20 Coins)'}
                 </button>
               </li>
               <li>
@@ -142,7 +142,7 @@ export const Footer: React.FC<FooterProps> = ({
                   onClick={() => { playSound('click'); if (onOpenCaptcha) onOpenCaptcha(); }} 
                   className="hover:text-emerald-600 transition-colors cursor-pointer"
                 >
-                  {isBn ? 'ক্যাপচা সলভিং (+৫০ কয়েন)' : 'Captcha Solving (+50 Coins)'}
+                  {isBn ? 'ক্যাপচা সলভিং (+২০ কয়েন)' : 'Captcha Solving (+20 Coins)'}
                 </button>
               </li>
               <li>

@@ -89,8 +89,8 @@ export const Hero: React.FC<HeroProps> = ({
   const [showGiftModal, setShowGiftModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
 
-  // Generate unique personal referral link for logged in user
-  const referralCode = currentUser?.referralCode || currentUser?.id || '';
+  // Generate unique personal referral link for logged in user (attribution ID only, never session/auth token)
+  const referralCode = currentUser?.id || currentUser?.referralCode || '';
   const referralLink = typeof window !== 'undefined'
     ? `${window.location.origin}${window.location.pathname}?ref=${encodeURIComponent(referralCode)}`
     : `https://microearnbd.com/?ref=${referralCode}`;
@@ -202,7 +202,7 @@ export const Hero: React.FC<HeroProps> = ({
               </span>
               <span className="flex items-center gap-1.5">
                 <CheckCircle className="w-4 h-4 text-emerald-500" />
-                {isBn ? 'গুগল ফায়ারবেস ক্লাউড নিরাপত্তা' : 'Firebase Cloud Security'}
+                {isBn ? 'উন্নত ক্লাউড ও ডেটা নিরাপত্তা' : 'Enterprise Cloud Security'}
               </span>
             </div>
           </section>
@@ -314,7 +314,7 @@ export const Hero: React.FC<HeroProps> = ({
                 </div>
                 <div>
                   <h3 className="font-black text-base sm:text-lg text-slate-900 dark:text-white">
-                    {isBn ? 'Firebase এস্ক্রো নিরাপত্তা' : 'Firebase Cloud Escrow'}
+                    {isBn ? 'ক্লাউড এস্ক্রো নিরাপত্তা' : 'Cloud Escrow Security'}
                   </h3>
                   <p className="text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
                     {isBn 
@@ -477,7 +477,7 @@ export const Hero: React.FC<HeroProps> = ({
                   {isBn ? 'ম্যাথ টাস্ক' : 'Math Task'}
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                  {isBn ? '৫০,০০০+ সহজ যোগ (+) অংকে +৫০ কয়েন' : '50,000+ addition (+) problems'}
+                  {isBn ? '৫০,০০০+ সহজ যোগ (+) অংকে +২০ কয়েন' : '50,000+ addition (+) problems (+20 Coins)'}
                 </p>
               </div>
               <div className="mt-3.5 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs sm:text-sm font-bold text-teal-600 dark:text-teal-400">
@@ -499,7 +499,7 @@ export const Hero: React.FC<HeroProps> = ({
                   {isBn ? 'কুইজ জব' : 'Quiz Job'}
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                  {isBn ? 'লাইভ ডায়নামিক কুইজ প্রশ্নে +৫০ কয়েন' : 'Dynamic API quiz questions'}
+                  {isBn ? 'লাইভ ডায়নামিক কুইজ প্রশ্নে +২০ কয়েন' : 'Dynamic API quiz questions (+20 Coins)'}
                 </p>
               </div>
               <div className="mt-3.5 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs sm:text-sm font-bold text-amber-600 dark:text-amber-400">
@@ -521,7 +521,7 @@ export const Hero: React.FC<HeroProps> = ({
                   {isBn ? 'ক্যাপচা সলভিং' : 'Captcha Solving'}
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                  {isBn ? '৫০,০০০+ বাটন ক্যাপচায় +৫০ কয়েন' : '50,000+ button captchas'}
+                  {isBn ? '৫০,০০০+ বাটন ক্যাপচায় +২০ কয়েন' : '50,000+ button captchas (+20 Coins)'}
                 </p>
               </div>
               <div className="mt-3.5 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs sm:text-sm font-bold text-indigo-600 dark:text-indigo-400">

@@ -77,6 +77,7 @@ import {
   adminArchiveSupportMessage,
   adminDeleteSupportMessage,
   createFirestoreTransaction,
+  cleanupExpiredUserTransactions,
   getAdminPinFromFirestore,
   saveAdminPinToFirestore,
   deleteCurrentUserAccount,
@@ -86,7 +87,10 @@ import {
   formatFirebaseAuthErrorMessage,
   isEmbeddedWebView,
   peekPendingGoogleRedirectState,
-  clearPendingGoogleRedirectState
+  clearPendingGoogleRedirectState,
+  adminApproveReferralAtomic,
+  adminRejectReferralAtomic,
+  mapReferralDocToRecord
 } from './firebase';
 
 import {
@@ -107,10 +111,12 @@ import {
   SupportMessageItem,
   AppTab,
   QuizQuestion,
-  AdsConfig
+  AdsConfig,
+  ReferralRecord
 } from './types';
 import { toggleMute, playSound } from './utils/audio';
 import { fetchQuizQuestions } from './utils/quizApi';
+import { captureAndSanitizeReferralParamFromUrl } from './utils/referralSecurity';
 
 export default function App() {
   // UI Theme preference
@@ -142,6 +148,7 @@ export default function App() {
   const [feedbacks, setFeedbacks] = useState<FeedbackItem[]>([]);
   const [supportMessages, setSupportMessages] = useState<SupportMessageItem[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
   const [adminPin, setAdminPin] = useState<string>('2026');
   const [adsConfig, setAdsConfig] = useState<AdsConfig>(DEFAULT_ADS_CONFIG);
@@ -251,17 +258,10 @@ export default function App() {
     }
   }, [adsConfig]);
 
-  // Capture referral code from URL query parameter (e.g. ?ref=USER_ID)
+  // Capture referral code from URL (?ref=USER_ID or #ref=USER_ID) strictly for new registration attribution.
+  // Never triggers auto-login, session restore, or cross-account switching.
   useEffect(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const ref = params.get('ref');
-      if (ref) {
-        localStorage.setItem('taskvault_ref', ref.trim());
-      }
-    } catch {
-      // Ignore
-    }
+    captureAndSanitizeReferralParamFromUrl();
   }, []);
 
   const reportSnapshotError = useCallback(
@@ -341,8 +341,8 @@ export default function App() {
             id: (data.id as string) || d.id,
             title: (data.title as string) || '',
             titleEn: data.titleEn as string | undefined,
-            category: (data.category as MicroJob['category']) || 'youtube',
-            platform: (data.platform as string) || 'YouTube',
+            category: (data.category as string) || (data.platform as string) || 'Custom',
+            platform: (data.platform as string) || (data.category as string) || 'Custom',
             reward: Number(data.reward || 10),
             estimatedTime: (data.estimatedTime as string) || '২ মিনিট',
             completedSlots: Number(data.completedSlots || 0),
@@ -722,8 +722,8 @@ export default function App() {
                 id: (data.id as string) || d.id,
                 title: (data.title as string) || '',
                 titleEn: data.titleEn as string | undefined,
-                category: (data.category as MicroJob['category']) || 'youtube',
-                platform: (data.platform as string) || 'Social',
+                category: (data.category as string) || (data.platform as string) || 'Custom',
+                platform: (data.platform as string) || (data.category as string) || 'Custom',
                 reward: Number(data.reward || 10),
                 estimatedTime: (data.estimatedTime as string) || '২ মিনিট',
                 completedSlots: Number(data.completedSlots || 0),
@@ -773,7 +773,20 @@ export default function App() {
         ),
         onSnapshot(
           collection(db, 'transactions'),
-          snap => setTransactions(snap.docs.map(d => d.data() as Transaction)),
+          snap => {
+            const list = snap.docs.map(d => {
+              const data = d.data();
+              const createdAtMs =
+                typeof data.createdAt?.toMillis === 'function' ? data.createdAt.toMillis() : undefined;
+              return {
+                ...(data as Transaction),
+                id: (data.id as string) || d.id,
+                createdAtMs
+              };
+            });
+            list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+            setTransactions(list);
+          },
           err => reportSnapshotError(err, OperationType.LIST, 'transactions')
         ),
         onSnapshot(
@@ -801,9 +814,21 @@ export default function App() {
             setSupportMessages(list);
           },
           err => reportSnapshotError(err, OperationType.LIST, 'supportMessages')
+        ),
+        onSnapshot(
+          collection(db, 'referrals'),
+          snap => {
+            const list = snap.docs.map(d =>
+              mapReferralDocToRecord(d.id, d.data() as Record<string, unknown>)
+            );
+            list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+            setReferrals(list);
+          },
+          err => reportSnapshotError(err, OperationType.LIST, 'referrals')
         )
       );
     } else {
+      setReferrals([]);
       // Standard Member: Scoped Queries Enforced by resource.data.userId == uid
       unsubscribers.push(
         onSnapshot(
@@ -828,7 +853,20 @@ export default function App() {
         ),
         onSnapshot(
           query(collection(db, 'transactions'), where('userId', '==', uid)),
-          snap => setTransactions(snap.docs.map(d => d.data() as Transaction)),
+          snap => {
+            const list = snap.docs.map(d => {
+              const data = d.data();
+              const createdAtMs =
+                typeof data.createdAt?.toMillis === 'function' ? data.createdAt.toMillis() : undefined;
+              return {
+                ...(data as Transaction),
+                id: (data.id as string) || d.id,
+                createdAtMs
+              };
+            });
+            list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+            setTransactions(list);
+          },
           err => reportSnapshotError(err, OperationType.LIST, 'transactions')
         )
       );
@@ -838,6 +876,20 @@ export default function App() {
       unsubscribers.forEach(fn => fn());
     };
   }, [authReady, currentUser?.id, showToast, reportSnapshotError]);
+
+  // Automatic 30-day transaction history log cleanup (NEVER alters wallet balance, coins, or orders)
+  const cleanedHistoryUidRef = useRef<string | null>(null);
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    if (!authReady || !currentUser?.id || !uid || currentUser.id !== uid) {
+      return;
+    }
+    if (cleanedHistoryUidRef.current === uid) {
+      return;
+    }
+    cleanedHistoryUidRef.current = uid;
+    void cleanupExpiredUserTransactions(uid);
+  }, [authReady, currentUser?.id]);
 
   // Dynamic Quiz API Fetcher
   const handleFetchQuizQuestions = useCallback(
@@ -1054,20 +1106,20 @@ export default function App() {
     );
   };
 
-  // PRODUCT MANAGEMENT (ADMIN -> LIVE FIRESTORE SYNC)
+  // PRODUCT MANAGEMENT (ADMIN -> LIVE CLOUD STORE SYNC)
   const handleAddProduct = async (newProduct: Product) => {
     await createFirestoreProduct(newProduct);
-    showToast(`নতুন পণ্য "${newProduct.title}" Firebase-এ যুক্ত হয়েছে ও লাইভ হয়েছে!`);
+    showToast(`নতুন পণ্য "${newProduct.title}" ক্লাউড স্টোরে যুক্ত হয়েছে ও লাইভ হয়েছে!`);
   };
 
   const handleUpdateProduct = async (updatedProduct: Product) => {
     await updateFirestoreProduct(updatedProduct);
-    showToast('পণ্য তথ্য Firebase-এ আপডেট হয়েছে!');
+    showToast('পণ্য তথ্য ক্লাউড স্টোরে আপডেট হয়েছে!');
   };
 
   const handleDeleteProduct = async (id: string) => {
     await deleteFirestoreProduct(id);
-    showToast('পণ্যটি Firebase স্টোর থেকে মুছে ফেলা হয়েছে!');
+    showToast('পণ্যটি ক্লাউড স্টোর থেকে মুছে ফেলা হয়েছে!');
   };
 
   // =========================================================================
@@ -1311,7 +1363,7 @@ export default function App() {
 
   const handleAdminDeleteJob = async (jobId: string) => {
     await adminDeleteFirestoreJob(jobId);
-    showToast('মাইক্রো-টাস্কটি Firebase থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে!');
+    showToast('মাইক্রো-টাস্কটি ক্লাউড স্টোর থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে!');
   };
 
   const handleAdminClearAllJobs = async () => {
@@ -1322,8 +1374,9 @@ export default function App() {
   const handleCompleteJob = async (job: MicroJob, proof: string) => {
     if (!currentUser || !auth.currentUser) {
       setAuthModalOpen(true);
-      showToast('কাজের প্রুফ জমা দিতে আগে লগইন করুন!');
-      return;
+      const loginMsg = 'কাজের প্রুফ জমা দিতে আগে লগইন করুন!';
+      showToast(loginMsg);
+      throw new Error(loginMsg);
     }
 
     try {
@@ -1348,6 +1401,7 @@ export default function App() {
         ? err.message
         : 'প্রুফ জমা দিতে সমস্যা হয়েছে!';
       showToast(msg);
+      throw new Error(msg);
     }
   };
 
@@ -1455,8 +1509,9 @@ export default function App() {
     showToast('সাপোর্ট মেসেজটি স্থায়ীভাবে ডিলিট করা হয়েছে।');
   };
 
-  // +50 COINS PER MATH / QUIZ / CAPTCHA & INSTANT 1,000 COINS -> ৳1.00 BDT CONVERSION
+  // +20 COINS PER MATH / QUIZ / CAPTCHA & INSTANT 1,000 COINS -> ৳1.00 BDT CONVERSION
   const awardTaskCoins = async (coinsWon: number) => {
+    const safeAmount = coinsWon > 0 ? coinsWon : 20;
     if (auth.currentUser && currentUser) {
       try {
         await incrementFirestoreUserCoins(auth.currentUser.uid);
@@ -1468,8 +1523,36 @@ export default function App() {
         showToast(msg);
       }
     } else {
-      setGuestCoins(prev => prev + coinsWon);
-      setCoins(prev => prev + coinsWon);
+      setGuestCoins(prev => prev + safeAmount);
+      setCoins(prev => prev + safeAmount);
+    }
+  };
+
+  const handleApproveReferral = async (referredUserId: string) => {
+    try {
+      await adminApproveReferralAtomic(referredUserId);
+      playSound('success');
+      showToast('রেফারেল অনুমোদিত হয়েছে এবং রেফারারের ওয়ালেটে ৳২.০০ যোগ হয়েছে!');
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'রেফারেল অনুমোদন করতে সমস্যা হয়েছে!';
+      showToast(msg);
+    }
+  };
+
+  const handleRejectReferral = async (referredUserId: string, reason?: string) => {
+    try {
+      await adminRejectReferralAtomic(referredUserId, reason);
+      playSound('error');
+      showToast('সন্দেহজনক রেফারেলটি বাতিল করা হয়েছে (৳২ বোনাস দেওয়া হয়নি)।');
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'রেফারেল বাতিল করতে সমস্যা হয়েছে!';
+      showToast(msg);
     }
   };
 
@@ -1549,9 +1632,9 @@ export default function App() {
     }
   }, [activeTab, currentUser]);
 
-  // User-isolated transactions (so members only see their own activities/earnings in History & Analytics)
+  // Strict User-Isolated Transactions (never leaks missing-userId or other users' entries)
   const userTransactions = currentUser
-    ? transactions.filter(tx => !tx.userId || tx.userId === currentUser.id)
+    ? transactions.filter(tx => Boolean(tx.userId) && tx.userId === currentUser.id)
     : [];
 
   return (
@@ -1675,6 +1758,7 @@ export default function App() {
               transactions={userTransactions}
               onOpenWallet={() => setWalletModalOpen(true)}
               onClose={() => handleSelectTab('home')}
+              currentUser={currentUser}
             />
           </div>
         )}
@@ -1908,6 +1992,9 @@ export default function App() {
           onUpdateAdminPin={handleUpdateMasterPin}
           adsConfig={adsConfig}
           onSaveAdsConfig={handleSaveAdsConfig}
+          referrals={referrals}
+          onApproveReferral={handleApproveReferral}
+          onRejectReferral={handleRejectReferral}
           language={language}
         />
       )}

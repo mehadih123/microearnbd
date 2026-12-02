@@ -225,7 +225,7 @@ export const SecretAdminModal: React.FC<SecretAdminModalProps> = ({
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 bg-slate-950/60 shrink-0 gap-2">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-950/80 border border-purple-500/40 text-[10px] font-mono tracking-wider text-purple-300 uppercase">
             <Cpu className="w-3 h-3 text-purple-400" />
-            <span>Firebase Admin Gate</span>
+            <span>Admin Security Gate</span>
           </div>
           <button
             type="button"
@@ -258,7 +258,7 @@ export const SecretAdminModal: React.FC<SecretAdminModalProps> = ({
             <p className="text-xs text-slate-400 mt-1">
               {mode === 'change_pin'
                 ? 'সরাসরি অ্যাডমিন মেইন গেট থেকেই নিরাপদভাবে পিন আপডেট করুন'
-                : 'মাস্টার পিন ও Firebase অ্যাডমিন সেশন দিয়ে প্রবেশ করুন'}
+                : 'মাস্টার পিন ও অনুমোদিত অ্যাডমিন সেশন দিয়ে প্রবেশ করুন'}
             </p>
           </div>
 

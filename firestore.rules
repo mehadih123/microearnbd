@@ -157,7 +157,7 @@ service cloud.firestore {
         && isValidId(data.id)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
         && (!('titleEn' in data) || (data.titleEn is string && data.titleEn.size() <= 240))
-        && data.category is string && data.category.size() <= 24 && data.category in ['youtube', 'facebook', 'telegram', 'app', 'review']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
         && data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 64
         && data.reward is number && data.reward >= 1 && data.reward <= 100000
         && data.estimatedTime is string && data.estimatedTime.size() >= 1 && data.estimatedTime.size() <= 64
@@ -970,7 +970,11 @@ service cloud.firestore {
         && isAdmin()
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'trxId', 'updatedAt']);
 
-      allow delete: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(transactionId)
+        && existing().createdAt is timestamp
+        && existing().createdAt < request.time - duration.value(30, 'd')
+        && (existing().userId == request.auth.uid || isAdmin());
     }
 
     // =========================================================================

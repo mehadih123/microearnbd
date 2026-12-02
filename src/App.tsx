@@ -262,6 +262,13 @@ export default function App() {
   // Never triggers auto-login, session restore, or cross-account switching.
   useEffect(() => {
     captureAndSanitizeReferralParamFromUrl();
+    const handleHashRefCapture = () => {
+      captureAndSanitizeReferralParamFromUrl();
+    };
+    window.addEventListener('hashchange', handleHashRefCapture);
+    return () => {
+      window.removeEventListener('hashchange', handleHashRefCapture);
+    };
   }, []);
 
   const reportSnapshotError = useCallback(
@@ -487,66 +494,65 @@ export default function App() {
 
     if (pendingRedirect) {
       setRedirectAuthChecking(true);
-    }
-
-    void getRedirectResult(auth)
-      .then(async result => {
-        if (isDisposed) return;
-        if (result?.user) {
-          const pendingCoins = Math.max(guestCoinsRef.current, pendingRedirect?.guestCoins || 0);
-          const profile = await ensureFirestoreUserProfile(result.user, {
-            name: pendingRedirect?.name,
-            phone: pendingRedirect?.phone,
-            guestCoins: pendingCoins
-          });
-          if (profile && !isDisposed) {
-            applySignedInProfile(profile, result.user.email, {
-              isNewSignup: pendingRedirect?.mode === 'signup',
-              showWelcomeToast: true,
-              usedCoins: pendingCoins
+      void getRedirectResult(auth)
+        .then(async result => {
+          if (isDisposed) return;
+          if (result?.user) {
+            const pendingCoins = Math.max(guestCoinsRef.current, pendingRedirect?.guestCoins || 0);
+            const profile = await ensureFirestoreUserProfile(result.user, {
+              name: pendingRedirect?.name,
+              phone: pendingRedirect?.phone,
+              guestCoins: pendingCoins
             });
+            if (profile && !isDisposed) {
+              applySignedInProfile(profile, result.user.email, {
+                isNewSignup: pendingRedirect?.mode === 'signup',
+                showWelcomeToast: true,
+                usedCoins: pendingCoins
+              });
+            }
+            setAuthReady(true);
+            return;
           }
-          setAuthReady(true);
-          return;
-        }
 
-        if (pendingRedirect && !auth.currentUser) {
-          // Brief grace window for IndexedDB persistence hydration
-          await new Promise(resolve => setTimeout(resolve, 400));
-          if (!isDisposed && !auth.currentUser) {
+          if (!auth.currentUser) {
+            // Brief grace window for IndexedDB persistence hydration
+            await new Promise(resolve => setTimeout(resolve, 400));
+            if (!isDisposed && !auth.currentUser) {
+              clearPendingGoogleRedirectState();
+              const isBn = languageRef.current === 'bn';
+              const blockedMsg = isEmbeddedWebView()
+                ? isBn
+                  ? 'ইন-অ্যাপ ব্রাউজার (WebView) থেকে Google রিডাইরেক্ট সেশন ধরে রাখা যায়নি। অনুগ্রহ করে মেনু (⋮) থেকে "Open in Chrome / Safari" চাপুন অথবা ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।'
+                  : 'In-app WebView could not preserve Google redirect state. Please open in Chrome/Safari or sign in with Email & Password.'
+                : isBn
+                  ? 'ব্রাউজারের প্রাইভেসি/কুকি সেটিংসের কারণে Google রিডাইরেক্ট সম্পন্ন হয়নি। অনুগ্রহ করে আবার Google বাটনে ট্যাপ করে পপআপ অনুমতি দিন অথবা ইমেইল ও পাসওয়ার্ড ব্যবহার করুন।'
+                  : 'Browser privacy/cookie settings blocked the Google redirect session. Please tap Google Sign-In again (allowing popups) or use Email & Password.';
+              setAuthRedirectError(blockedMsg);
+              setAuthModalMode(pendingRedirect.mode);
+              setAuthModalOpen(true);
+            }
+          } else {
             clearPendingGoogleRedirectState();
-            const isBn = languageRef.current === 'bn';
-            const blockedMsg = isEmbeddedWebView()
-              ? isBn
-                ? 'ইন-অ্যাপ ব্রাউজার (WebView) থেকে Google রিডাইরেক্ট সেশন ধরে রাখা যায়নি। অনুগ্রহ করে মেনু (⋮) থেকে "Open in Chrome / Safari" চাপুন অথবা ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।'
-                : 'In-app WebView could not preserve Google redirect state. Please open in Chrome/Safari or sign in with Email & Password.'
-              : isBn
-                ? 'ব্রাউজারের প্রাইভেসি/কুকি সেটিংসের কারণে Google রিডাইরেক্ট সম্পন্ন হয়নি। অনুগ্রহ করে আবার Google বাটনে ট্যাপ করে পপআপ অনুমতি দিন অথবা ইমেইল ও পাসওয়ার্ড ব্যবহার করুন।'
-                : 'Browser privacy/cookie settings blocked the Google redirect session. Please tap Google Sign-In again (allowing popups) or use Email & Password.';
-            setAuthRedirectError(blockedMsg);
-            setAuthModalMode(pendingRedirect.mode);
-            setAuthModalOpen(true);
           }
-        } else if (auth.currentUser) {
+        })
+        .catch(err => {
+          if (isDisposed) return;
           clearPendingGoogleRedirectState();
-        }
-      })
-      .catch(err => {
-        if (isDisposed) return;
-        clearPendingGoogleRedirectState();
-        console.warn('Google redirect sign-in check:', err);
-        const msg = formatFirebaseAuthErrorMessage(err, languageRef.current === 'bn');
-        setAuthRedirectError(msg);
-        if (pendingRedirect) {
+          console.warn('Google redirect sign-in check:', err);
+          const msg = formatFirebaseAuthErrorMessage(err, languageRef.current === 'bn');
+          setAuthRedirectError(msg);
           setAuthModalMode(pendingRedirect.mode);
-        }
-        setAuthModalOpen(true);
-      })
-      .finally(() => {
-        if (!isDisposed) {
-          setRedirectAuthChecking(false);
-        }
-      });
+          setAuthModalOpen(true);
+        })
+        .finally(() => {
+          if (!isDisposed) {
+            setRedirectAuthChecking(false);
+          }
+        });
+    } else {
+      setRedirectAuthChecking(false);
+    }
 
     const unsubAuth = onAuthStateChanged(auth, fbUser => {
       if (retryTimer) {

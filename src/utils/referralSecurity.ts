@@ -36,19 +36,35 @@ export function captureAndSanitizeReferralParamFromUrl(): string {
   try {
     const url = new URL(window.location.href);
 
-    // 1. Check standard query parameter (?ref=USER_ID)
-    const searchRef = url.searchParams.get('ref');
-    if (searchRef) {
-      const valid = sanitizeReferralIdentifier(searchRef);
-      if (valid) {
-        capturedRef = valid;
+    // 1. Check referral query parameter (?ref=USER_ID, ?referral=USER_ID, ?refCode=USER_ID)
+    for (const refKey of ['ref', 'referral', 'refCode']) {
+      const searchRef = url.searchParams.get(refKey);
+      if (searchRef) {
+        const valid = sanitizeReferralIdentifier(searchRef);
+        if (valid && !capturedRef) {
+          capturedRef = valid;
+        }
+        url.searchParams.delete(refKey);
+        urlModified = true;
       }
-      url.searchParams.delete('ref');
-      urlModified = true;
     }
 
-    // Strip any stray session/token/auth query parameters if ever injected into a shared link
-    const forbiddenSessionParams = ['token', 'authToken', 'session', 'autoLogin', 'impersonate', 'uid', 'idToken'];
+    // Strip any stray session/token/auth/auto-login query parameters if ever injected into a shared link
+    const forbiddenSessionParams = [
+      'token',
+      'authToken',
+      'session',
+      'autoLogin',
+      'autoSignIn',
+      'loginToken',
+      'access_token',
+      'refresh_token',
+      'impersonate',
+      'uid',
+      'userId',
+      'idToken',
+      'customToken'
+    ];
     for (const key of forbiddenSessionParams) {
       if (url.searchParams.has(key)) {
         url.searchParams.delete(key);
@@ -56,30 +72,28 @@ export function captureAndSanitizeReferralParamFromUrl(): string {
       }
     }
 
-    // 2. Check hash parameter (#ref=USER_ID) without touching #admin / #taskvault-admin
+    // 2. Check hash parameter (#ref=USER_ID or #referral=USER_ID) without touching #admin / #taskvault-admin
     const rawHash = url.hash || '';
     if (rawHash && rawHash !== '#admin' && rawHash !== '#taskvault-admin') {
       const hashBody = rawHash.startsWith('#') ? rawHash.slice(1) : rawHash;
-      if (hashBody.toLowerCase().startsWith('ref=')) {
+      const lowerHashBody = hashBody.toLowerCase();
+      if (lowerHashBody.startsWith('ref=') || lowerHashBody.startsWith('referral=')) {
         const hashParams = new URLSearchParams(hashBody);
-        const hashRef = sanitizeReferralIdentifier(hashParams.get('ref'));
+        const hashRef = sanitizeReferralIdentifier(hashParams.get('ref') || hashParams.get('referral'));
         if (hashRef && !capturedRef) {
           capturedRef = hashRef;
         }
         url.hash = '';
         urlModified = true;
-      } else if (hashBody.includes('ref=')) {
+      } else if (lowerHashBody.includes('ref=') || lowerHashBody.includes('referral=') || lowerHashBody.includes('token=') || lowerHashBody.includes('autologin=')) {
         const queryPart = hashBody.includes('?') ? hashBody.split('?')[1] : hashBody;
         const hashParams = new URLSearchParams(queryPart);
-        const hashRef = sanitizeReferralIdentifier(hashParams.get('ref'));
+        const hashRef = sanitizeReferralIdentifier(hashParams.get('ref') || hashParams.get('referral'));
         if (hashRef && !capturedRef) {
           capturedRef = hashRef;
         }
-        if (hashParams.has('ref')) {
-          hashParams.delete('ref');
-          url.hash = '';
-          urlModified = true;
-        }
+        url.hash = '';
+        urlModified = true;
       }
     }
 

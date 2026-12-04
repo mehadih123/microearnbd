@@ -9,10 +9,8 @@ import {
   KeyRound,
   ArrowLeft
 } from 'lucide-react';
-import { signInWithPopup } from 'firebase/auth';
 import {
   auth,
-  googleProvider,
   BOOTSTRAPPED_ADMIN_EMAIL,
   isAuthorizedAdminUser,
   ensureFirestoreUserProfile,
@@ -59,28 +57,6 @@ export const SecretAdminModal: React.FC<SecretAdminModalProps> = ({
     setNewPinInput('');
     setConfirmPinInput('');
     setPinSuccessMessage('');
-  };
-
-  const handleGoogleAdminVerify = async () => {
-    setErrorMessage('');
-    setIsVerifying(true);
-    try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      await ensureFirestoreUserProfile(cred.user);
-      if ((cred.user.email || '').toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
-        playSound('error');
-        setErrorMessage(
-          `অনুমোদিত অ্যাডমিন জিমেইল (${BOOTSTRAPPED_ADMIN_EMAIL}) দিয়ে সাইন ইন করুন!`
-        );
-      } else {
-        playSound('success');
-      }
-    } catch {
-      playSound('error');
-      setErrorMessage('অ্যাডমিন গুগল যাচাই সম্পন্ন হয়নি। পুনরায় চেষ্টা করুন।');
-    } finally {
-      setIsVerifying(false);
-    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -262,20 +238,11 @@ export const SecretAdminModal: React.FC<SecretAdminModalProps> = ({
             </p>
           </div>
 
-          {isFirebaseAdminSignedIn ? (
+          {isFirebaseAdminSignedIn && (
             <div className="px-3 py-2 rounded-xl bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 text-[11px] font-bold flex items-center justify-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span className="truncate">অ্যাডমিন সংযুক্ত: {auth.currentUser?.email}</span>
             </div>
-          ) : (
-            <button
-              type="button"
-              disabled={isVerifying}
-              onClick={handleGoogleAdminVerify}
-              className="w-full py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-750 border border-purple-500/40 text-xs font-bold text-purple-200 flex items-center justify-center gap-2 cursor-pointer transition-all"
-            >
-              <span>১. আগে অ্যাডমিন Gmail যাচাই করুন</span>
-            </button>
           )}
 
           {mode === 'login' ? (

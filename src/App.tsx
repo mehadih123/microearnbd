@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { onAuthStateChanged, signOut, getRedirectResult } from 'firebase/auth';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -54,7 +54,9 @@ import {
   deleteFirestoreProduct,
   incrementFirestoreUserCoins,
   convertFirestoreUserCoins,
-  atomicSpinBalanceUpdate,
+  purchaseSpinPackAtomic,
+  commitSpinTicketAtomic,
+  settlePendingSpinAtomic,
   adminToggleFirestoreUserBlock,
   createFirestoreOrderAtomic,
   adminShipOrderAtomic,
@@ -76,7 +78,7 @@ import {
   adminUpdateSupportMessageStatus,
   adminArchiveSupportMessage,
   adminDeleteSupportMessage,
-  createFirestoreTransaction,
+  createFirestoreUserJobWithTx,
   cleanupExpiredUserTransactions,
   getAdminPinFromFirestore,
   saveAdminPinToFirestore,
@@ -85,9 +87,6 @@ import {
   subscribeAdsConfig,
   saveAdsConfigToFirestore,
   formatFirebaseAuthErrorMessage,
-  isEmbeddedWebView,
-  peekPendingGoogleRedirectState,
-  clearPendingGoogleRedirectState,
   adminApproveReferralAtomic,
   adminRejectReferralAtomic,
   mapReferralDocToRecord
@@ -179,10 +178,6 @@ export default function App() {
   const [supportChatOpen, setSupportChatOpen] = useState(false);
   const [taskAdModalOpen, setTaskAdModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [redirectAuthChecking, setRedirectAuthChecking] = useState<boolean>(() =>
-    Boolean(peekPendingGoogleRedirectState())
-  );
-  const [authRedirectError, setAuthRedirectError] = useState<string>('');
 
   const TASK_SUBMISSION_COUNT_KEY = 'microearn_task_submission_count';
   const [taskSubmissionCount, setTaskSubmissionCount] = useState<number>(() => {
@@ -221,6 +216,18 @@ export default function App() {
   const languageRef = useRef<Language>(language);
   const authModalOpenRef = useRef<boolean>(authModalOpen);
   const lastAuthToastUidRef = useRef<string | null>(null);
+  const openedWithReferralRef = useRef<boolean>(false);
+  const initialReferralCheckedRef = useRef<boolean>(false);
+
+  // Synchronously capture referral parameter (?ref=... / #ref=...) BEFORE any auth listener fires.
+  // Never triggers auto-login, session restore, or cross-account activation.
+  if (!initialReferralCheckedRef.current && typeof window !== 'undefined') {
+    initialReferralCheckedRef.current = true;
+    const capturedOnBoot = captureAndSanitizeReferralParamFromUrl();
+    if (capturedOnBoot) {
+      openedWithReferralRef.current = true;
+    }
+  }
 
   useEffect(() => {
     guestCoinsRef.current = guestCoins;
@@ -261,9 +268,16 @@ export default function App() {
   // Capture referral code from URL (?ref=USER_ID or #ref=USER_ID) strictly for new registration attribution.
   // Never triggers auto-login, session restore, or cross-account switching.
   useEffect(() => {
-    captureAndSanitizeReferralParamFromUrl();
     const handleHashRefCapture = () => {
-      captureAndSanitizeReferralParamFromUrl();
+      const captured = captureAndSanitizeReferralParamFromUrl();
+      if (captured) {
+        openedWithReferralRef.current = true;
+        setCurrentUser(null);
+        setBalance(0);
+        setPendingEscrowBalance(0);
+        setCoins(guestCoinsRef.current);
+        void signOut(auth).catch(() => {});
+      }
     };
     window.addEventListener('hashchange', handleHashRefCapture);
     return () => {
@@ -378,12 +392,11 @@ export default function App() {
   }, [authReady, isAuthorizedAdminEmail, reportSnapshotError]);
 
   // =========================================================================
-  // 2. FIREBASE AUTHENTICATION LISTENER, REDIRECT RECOVERY & PROFILE SYNC
+  // 2. FIREBASE AUTHENTICATION LISTENER & PROFILE SYNC (NO AUTO-LOGIN ON REF LINKS)
   // =========================================================================
   useEffect(() => {
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let isDisposed = false;
-    const pendingRedirect = peekPendingGoogleRedirectState();
 
     const applySignedInProfile = (
       profile: UserAccount,
@@ -405,8 +418,6 @@ export default function App() {
         return;
       }
 
-      clearPendingGoogleRedirectState();
-      setAuthRedirectError('');
       setCurrentUser(profile);
       setBalance(profile.balance);
       setPendingEscrowBalance(profile.pendingEscrowBalance);
@@ -430,6 +441,26 @@ export default function App() {
 
     const syncSignedInUser = async (fbUser: typeof auth.currentUser, attempt = 0) => {
       if (isDisposed) return;
+
+      // CRITICAL: If the visitor arrived via a referral link (?ref= / #ref=), never restore
+      // or activate any existing session automatically; clear any cached session and keep guest logged out.
+      if (openedWithReferralRef.current) {
+        openedWithReferralRef.current = false;
+        if (fbUser) {
+          setCurrentUser(null);
+          setBalance(0);
+          setPendingEscrowBalance(0);
+          setCoins(guestCoinsRef.current);
+          setAuthReady(true);
+          try {
+            await signOut(auth);
+          } catch {
+            // Ignore signOut errors
+          }
+          return;
+        }
+      }
+
       const isGoogleUser = Boolean(fbUser?.providerData?.some(p => p.providerId === 'google.com'));
 
       if (fbUser && !fbUser.emailVerified && !isGoogleUser) {
@@ -453,18 +484,14 @@ export default function App() {
       }
 
       try {
-        const redirectMeta = peekPendingGoogleRedirectState();
-        const pendingCoins = Math.max(guestCoinsRef.current, redirectMeta?.guestCoins || 0);
+        const pendingCoins = guestCoinsRef.current;
         const profile = await ensureFirestoreUserProfile(fbUser, {
-          name: redirectMeta?.name,
-          phone: redirectMeta?.phone,
           guestCoins: pendingCoins
         });
         if (isDisposed) return;
         if (profile) {
           applySignedInProfile(profile, fbUser.email, {
-            isNewSignup: redirectMeta?.mode === 'signup',
-            showWelcomeToast: Boolean(redirectMeta) || authModalOpenRef.current,
+            showWelcomeToast: authModalOpenRef.current,
             usedCoins: pendingCoins
           });
         }
@@ -483,76 +510,13 @@ export default function App() {
         }
         console.error('Auth profile sync error:', err);
         const msg = formatFirebaseAuthErrorMessage(err, languageRef.current === 'bn');
-        setAuthRedirectError(msg);
-        if (authModalOpenRef.current || peekPendingGoogleRedirectState()) {
+        if (authModalOpenRef.current) {
           setAuthModalOpen(true);
           showToast(msg);
         }
         setAuthReady(true);
       }
     };
-
-    if (pendingRedirect) {
-      setRedirectAuthChecking(true);
-      void getRedirectResult(auth)
-        .then(async result => {
-          if (isDisposed) return;
-          if (result?.user) {
-            const pendingCoins = Math.max(guestCoinsRef.current, pendingRedirect?.guestCoins || 0);
-            const profile = await ensureFirestoreUserProfile(result.user, {
-              name: pendingRedirect?.name,
-              phone: pendingRedirect?.phone,
-              guestCoins: pendingCoins
-            });
-            if (profile && !isDisposed) {
-              applySignedInProfile(profile, result.user.email, {
-                isNewSignup: pendingRedirect?.mode === 'signup',
-                showWelcomeToast: true,
-                usedCoins: pendingCoins
-              });
-            }
-            setAuthReady(true);
-            return;
-          }
-
-          if (!auth.currentUser) {
-            // Brief grace window for IndexedDB persistence hydration
-            await new Promise(resolve => setTimeout(resolve, 400));
-            if (!isDisposed && !auth.currentUser) {
-              clearPendingGoogleRedirectState();
-              const isBn = languageRef.current === 'bn';
-              const blockedMsg = isEmbeddedWebView()
-                ? isBn
-                  ? 'ইন-অ্যাপ ব্রাউজার (WebView) থেকে Google রিডাইরেক্ট সেশন ধরে রাখা যায়নি। অনুগ্রহ করে মেনু (⋮) থেকে "Open in Chrome / Safari" চাপুন অথবা ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।'
-                  : 'In-app WebView could not preserve Google redirect state. Please open in Chrome/Safari or sign in with Email & Password.'
-                : isBn
-                  ? 'ব্রাউজারের প্রাইভেসি/কুকি সেটিংসের কারণে Google রিডাইরেক্ট সম্পন্ন হয়নি। অনুগ্রহ করে আবার Google বাটনে ট্যাপ করে পপআপ অনুমতি দিন অথবা ইমেইল ও পাসওয়ার্ড ব্যবহার করুন।'
-                  : 'Browser privacy/cookie settings blocked the Google redirect session. Please tap Google Sign-In again (allowing popups) or use Email & Password.';
-              setAuthRedirectError(blockedMsg);
-              setAuthModalMode(pendingRedirect.mode);
-              setAuthModalOpen(true);
-            }
-          } else {
-            clearPendingGoogleRedirectState();
-          }
-        })
-        .catch(err => {
-          if (isDisposed) return;
-          clearPendingGoogleRedirectState();
-          console.warn('Google redirect sign-in check:', err);
-          const msg = formatFirebaseAuthErrorMessage(err, languageRef.current === 'bn');
-          setAuthRedirectError(msg);
-          setAuthModalMode(pendingRedirect.mode);
-          setAuthModalOpen(true);
-        })
-        .finally(() => {
-          if (!isDisposed) {
-            setRedirectAuthChecking(false);
-          }
-        });
-    } else {
-      setRedirectAuthChecking(false);
-    }
 
     const unsubAuth = onAuthStateChanged(auth, fbUser => {
       if (retryTimer) {
@@ -622,6 +586,12 @@ export default function App() {
                 balance: Number(data.balance || 0),
                 pendingEscrowBalance: Number(data.pendingEscrowBalance || 0),
                 coins: Number(data.coins || 0),
+                availableSpins: Math.max(0, Math.floor(Number(data.availableSpins || 0))),
+                spinState: data.spinState === 'pending' ? 'pending' : 'idle',
+                pendingSpinAtMs:
+                  typeof data.pendingSpinAt?.toMillis === 'function'
+                    ? data.pendingSpinAt.toMillis()
+                    : undefined,
                 isBlocked: false
               }
             : prev
@@ -994,9 +964,8 @@ export default function App() {
   // AUTH & LOGOUT HANDLERS
   // =========================================================================
   const handleAuthSuccess = (user: UserAccount, isNewSignup = false) => {
+    openedWithReferralRef.current = false;
     lastAuthToastUidRef.current = user.id;
-    clearPendingGoogleRedirectState();
-    setAuthRedirectError('');
     setCurrentUser(user);
     setBalance(user.balance);
     setPendingEscrowBalance(user.pendingEscrowBalance);
@@ -1017,8 +986,6 @@ export default function App() {
   const handleLogout = async () => {
     playSound('click');
     lastAuthToastUidRef.current = null;
-    clearPendingGoogleRedirectState();
-    setAuthRedirectError('');
     setAdminDeviceToken(null);
     setAdminDashboardModalOpen(false);
     setSecretAdminModalOpen(false);
@@ -1316,8 +1283,6 @@ export default function App() {
       return;
     }
 
-    await createFirestoreMicroJob(job, auth.currentUser.uid);
-
     const postTx: Transaction = {
       id: 'TX-JOB-' + Math.floor(1000 + Math.random() * 9000),
       type: 'job_posting',
@@ -1326,9 +1291,10 @@ export default function App() {
       date: 'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
       status: 'pending',
       method: 'bKash',
-      trxId: job.paymentTrxId
+      trxId: job.paymentTrxId,
+      refId: job.id
     };
-    await createFirestoreTransaction(postTx, auth.currentUser.uid);
+    await createFirestoreUserJobWithTx(job, postTx, auth.currentUser.uid);
 
     showToast(
       language === 'bn'
@@ -1593,22 +1559,63 @@ export default function App() {
     }
   };
 
-  const handleSpinWin = async (entryCost: number, prizeWon: number) => {
+  const handlePurchaseSpins = async (quantity: number) => {
     if (!auth.currentUser || !currentUser) {
       setSpinModalOpen(false);
       setAuthModalOpen(true);
-      showToast('স্পিন গেম খেলতে আগে আপনার অ্যাকাউন্টে লগইন করুন!');
-      return;
+      showToast('স্পিন কিনতে আগে আপনার অ্যাকাউন্টে লগইন করুন!');
+      throw new Error('AUTH_REQUIRED');
     }
 
     try {
-      await atomicSpinBalanceUpdate(auth.currentUser.uid, entryCost, prizeWon);
+      await purchaseSpinPackAtomic(auth.currentUser.uid, quantity);
     } catch (err: unknown) {
       playSound('error');
       const msg = err instanceof Error && err.message && !err.message.startsWith('{')
         ? err.message
-        : 'স্পিন লেনদেন সম্পন্ন করা যায়নি!';
+        : 'স্পিন ক্রয় সম্পন্ন করা যায়নি!';
       showToast(msg);
+      throw err instanceof Error ? err : new Error(msg);
+    }
+  };
+
+  const handleCommitSpin = async () => {
+    if (!auth.currentUser || !currentUser) {
+      setSpinModalOpen(false);
+      setAuthModalOpen(true);
+      showToast('স্পিন গেম খেলতে আগে আপনার অ্যাকাউন্টে লগইন করুন!');
+      throw new Error('AUTH_REQUIRED');
+    }
+
+    try {
+      return await commitSpinTicketAtomic(auth.currentUser.uid);
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'স্পিন টিকিট যাচাই করা যায়নি!';
+      showToast(msg);
+      throw err instanceof Error ? err : new Error(msg);
+    }
+  };
+
+  const handleSettleSpin = async () => {
+    if (!auth.currentUser || !currentUser) {
+      setSpinModalOpen(false);
+      setAuthModalOpen(true);
+      showToast('স্পিন পুরস্কার সংগ্রহ করতে আগে আপনার অ্যাকাউন্টে লগইন করুন!');
+      throw new Error('AUTH_REQUIRED');
+    }
+
+    try {
+      return await settlePendingSpinAtomic(auth.currentUser.uid);
+    } catch (err: unknown) {
+      playSound('error');
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'স্পিন পুরস্কার ওয়ালেটে যোগ করা যায়নি!';
+      showToast(msg);
+      throw err instanceof Error ? err : new Error(msg);
     }
   };
 
@@ -2085,7 +2092,11 @@ export default function App() {
             setActiveTab('home');
           }}
           balance={balance}
-          onSpinWin={handleSpinWin}
+          availableSpins={currentUser?.availableSpins ?? 0}
+          spinState={currentUser?.spinState ?? 'idle'}
+          onPurchaseSpins={handlePurchaseSpins}
+          onCommitSpin={handleCommitSpin}
+          onSettleSpin={handleSettleSpin}
           onShowToast={showToast}
           language={language}
         />
@@ -2101,20 +2112,6 @@ export default function App() {
         />
       )}
 
-      {/* GOOGLE REDIRECT SIGN-IN LOADING OVERLAY */}
-      {redirectAuthChecking && !currentUser && (
-        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/75 backdrop-blur-sm px-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-6 py-5 shadow-2xl flex items-center gap-3 max-w-xs w-full">
-            <div className="w-6 h-6 rounded-full border-2 border-emerald-500 border-t-transparent animate-spin shrink-0" />
-            <div className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">
-              {language === 'bn'
-                ? 'Google লগইন সম্পন্ন করা হচ্ছে...'
-                : 'Completing Google Sign-In...'}
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* FIREBASE AUTHENTICATION MODAL */}
       {authModalOpen && (
         <AuthModal
@@ -2122,7 +2119,6 @@ export default function App() {
           initialMode={authModalMode}
           onClose={() => {
             setAuthModalOpen(false);
-            setAuthRedirectError('');
           }}
           onSuccess={handleAuthSuccess}
           guestCoins={guestCoins}
@@ -2131,8 +2127,6 @@ export default function App() {
           blockedNoticeUser={blockedNoticeUser}
           onClearBlockedNotice={() => setBlockedNoticeUser(null)}
           onSubmitBlockedComplaint={handleSubmitBlockedUserComplaint}
-          externalError={authRedirectError}
-          onClearExternalError={() => setAuthRedirectError('')}
         />
       )}
 

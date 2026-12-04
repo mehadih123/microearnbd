@@ -15,8 +15,6 @@ import {
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
-  signInWithPopup,
-  signInWithRedirect,
   sendPasswordResetEmail,
   sendEmailVerification,
   updateProfile,
@@ -24,14 +22,10 @@ import {
 } from 'firebase/auth';
 import {
   auth,
-  googleProvider,
   ensureFirestoreUserProfile,
   savePendingSignupProfile,
   clearPendingSignupProfile,
-  formatFirebaseAuthErrorMessage,
-  isEmbeddedWebView,
-  savePendingGoogleRedirectState,
-  clearPendingGoogleRedirectState
+  formatFirebaseAuthErrorMessage
 } from '../firebase';
 import { UserAccount, Language } from '../types';
 import { playSound } from '../utils/audio';
@@ -117,39 +111,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     [isBn]
   );
 
-  const completeGoogleUserLogin = useCallback(
-    async (fbUser: NonNullable<typeof auth.currentUser>) => {
-      const cleanPhone = phone.replace(/\D/g, '');
-      const profile = await ensureFirestoreUserProfile(fbUser, {
-        name: name.trim() || fbUser.displayName || undefined,
-        phone: cleanPhone || undefined,
-        guestCoins
-      });
-
-      if (profile && profile.isBlocked) {
-        playSound('error');
-        setDetectedBlockedUser({
-          name: profile.name,
-          phone: profile.phone || fbUser.email || '',
-          reason: profile.blockReason
-        });
-        setAppealName(profile.name);
-        setAppealPhone(profile.phone || fbUser.email || '');
-        setIsLoading(false);
-        return true;
-      }
-
-      if (profile) {
-        clearPendingGoogleRedirectState();
-        playSound('success');
-        onSuccess(profile, mode === 'signup');
-        return true;
-      }
-      return false;
-    },
-    [guestCoins, mode, name, onSuccess, phone]
-  );
-
   const resolveLoginError = async (err: unknown, userEmail: string): Promise<string> => {
     const code = (err as { code?: string })?.code || '';
     if (code === 'auth/user-not-found') {
@@ -171,76 +132,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
     }
     return mapFirebaseAuthError(err);
-  };
-
-  // Explicit Google OAuth Sign-In (requires explicit user click & Google account selection)
-  const handleGoogleSignIn = async () => {
-    setError('');
-    setInfoNotice('');
-    if (onClearExternalError) onClearExternalError();
-    setIsLoading(true);
-    playSound('click');
-
-    let didStartRedirect = false;
-
-    try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      await completeGoogleUserLogin(cred.user);
-    } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-
-      const canFallbackToRedirect =
-        (code === 'auth/popup-blocked' ||
-          code === 'auth/operation-not-supported-in-this-environment' ||
-          code === 'auth/internal-error') &&
-        typeof window !== 'undefined' &&
-        window.self === window.top;
-
-      if (canFallbackToRedirect) {
-        if (isEmbeddedWebView()) {
-          playSound('error');
-          setError(
-            isBn
-              ? 'ইন-অ্যাপ ব্রাউজার (Facebook/Instagram/Telegram WebView) থেকে Google লগইন ব্লক থাকে। অনুগ্রহ করে উপরের মেনু (⋮) থেকে "Open in Chrome / Safari" চাপুন অথবা নিচের ইমেইল ও পাসওয়ার্ড ব্যবহার করুন।'
-              : 'In-app WebViews block Google Sign-In. Please tap the menu (⋮) and choose "Open in Chrome / Safari", or sign in with Email & Password below.'
-          );
-          return;
-        }
-
-        try {
-          savePendingGoogleRedirectState({
-            mode,
-            name: name.trim(),
-            phone: phone.replace(/\D/g, ''),
-            guestCoins
-          });
-          didStartRedirect = true;
-          await signInWithRedirect(auth, googleProvider);
-          return;
-        } catch (redirectErr) {
-          didStartRedirect = false;
-          clearPendingGoogleRedirectState();
-          playSound('error');
-          setError(mapFirebaseAuthError(redirectErr));
-          return;
-        }
-      }
-
-      playSound('error');
-      if (isEmbeddedWebView() && code !== 'auth/popup-closed-by-user') {
-        setError(
-          isBn
-            ? 'ইন-অ্যাপ ব্রাউজার থেকে Google লগইন সম্পন্ন হয়নি। অনুগ্রহ করে Chrome বা Safari ব্রাউজারে ওপেন করুন অথবা ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।'
-            : 'Google Sign-In cannot complete inside an in-app browser. Please open in Chrome/Safari or use Email & Password.'
-        );
-      } else {
-        setError(mapFirebaseAuthError(err));
-      }
-    } finally {
-      if (!didStartRedirect) {
-        setIsLoading(false);
-      }
-    }
   };
 
   // Email/Password Sign-Up & Sign-In via Firebase Auth
@@ -758,44 +649,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
 
             <div className="p-6 space-y-4">
-              {mode === 'login' && (
-                <>
-                  {/* Explicit Google OAuth Sign-In (never shown as 1-click instant signup) */}
-                  <button
-                    type="button"
-                    disabled={isLoading}
-                    onClick={handleGoogleSignIn}
-                    className="w-full py-3 px-4 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 border-2 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white font-extrabold text-xs sm:text-sm shadow-sm flex items-center justify-center gap-2.5 cursor-pointer transition-all disabled:opacity-50"
-                  >
-                    {isLoading ? (
-                      <RefreshCw className="w-4 h-4 shrink-0 animate-spin text-emerald-600" />
-                    ) : (
-                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-                        <path
-                          fill="#EA4335"
-                          d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12S6.6 21.8 12 21.8c5.7 0 9.5-4 9.5-9.6 0-.6-.1-1.1-.2-1.6H12z"
-                        />
-                      </svg>
-                    )}
-                    <span>
-                      {isLoading
-                        ? isBn
-                          ? 'Google অ্যাকাউন্ট যাচাই হচ্ছে...'
-                          : 'Signing in with Google...'
-                        : isBn
-                          ? 'Google (Gmail) দিয়ে সাইন ইন করুন'
-                          : 'Sign in with Google'}
-                    </span>
-                  </button>
-
-                  <div className="flex items-center gap-3 text-[11px] text-slate-400 font-semibold">
-                    <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
-                    <span>{isBn ? 'অথবা ইমেইল ও পাসওয়ার্ড দিয়ে' : 'OR WITH EMAIL & PASSWORD'}</span>
-                    <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
-                  </div>
-                </>
-              )}
-
               <form onSubmit={handleEmailAuthSubmit} className="space-y-4">
                 {mode === 'signup' && (
                   <>

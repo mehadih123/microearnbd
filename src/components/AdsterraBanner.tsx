@@ -160,6 +160,11 @@ function buildSandboxedAdDocument(rawCode: string, frameId: string): string {
         }
 
         window.addEventListener('load', postState);
+        window.addEventListener('message', function (e) {
+          if (e && e.data && e.data.type === 'MICROEARN_AD_PING' && e.data.id === FRAME_ID) {
+            postState();
+          }
+        });
         setTimeout(postState, 250);
         setTimeout(postState, 800);
         setTimeout(postState, 1600);
@@ -185,44 +190,6 @@ function buildSandboxedAdDocument(rawCode: string, frameId: string): string {
     </script>
   </body>
 </html>`;
-}
-
-function inspectIframeDomForAd(iframeEl: HTMLIFrameElement | null): {
-  hasContent: boolean;
-  height: number;
-} {
-  try {
-    const doc = iframeEl?.contentDocument;
-    const body = doc?.body;
-    if (!body) return { hasContent: false, height: 0 };
-
-    const media = body.querySelectorAll('iframe, img, svg, canvas, video, object, embed');
-    for (const node of Array.from(media)) {
-      const rect = node.getBoundingClientRect();
-      if (node.tagName === 'IMG') {
-        const img = node as HTMLImageElement;
-        if ((img.complete && img.naturalWidth > 0) || (rect.width >= 16 && rect.height >= 16)) {
-          return { hasContent: true, height: Math.max(Math.ceil(rect.height), body.scrollHeight) };
-        }
-      } else if (rect.width >= 16 && rect.height >= 16) {
-        return { hasContent: true, height: Math.max(Math.ceil(rect.height), body.scrollHeight) };
-      }
-    }
-
-    const blocks = body.querySelectorAll('a, ins, div, span');
-    for (const el of Array.from(blocks)) {
-      if (el.id === 'ad-root' || el.id === 'microearn-ad-probe') continue;
-      const rect = el.getBoundingClientRect();
-      const text = (el as HTMLElement).innerText?.trim() || '';
-      if (text.length > 0 && rect.width >= 24 && rect.height >= 20) {
-        return { hasContent: true, height: Math.max(Math.ceil(rect.height), body.scrollHeight) };
-      }
-    }
-
-    return { hasContent: false, height: 0 };
-  } catch {
-    return { hasContent: false, height: 0 };
-  }
 }
 
 type AdRenderPhase = 'loading' | 'loaded' | 'collapsing' | 'hidden';
@@ -278,7 +245,11 @@ const AdsterraBannerUnit: React.FC<{
 
     const handleMessage = (event: MessageEvent) => {
       try {
-        if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) {
+        if (
+          event.origin !== 'null' ||
+          !iframeRef.current ||
+          event.source !== iframeRef.current.contentWindow
+        ) {
           return;
         }
         const payload = event.data as {
@@ -310,19 +281,23 @@ const AdsterraBannerUnit: React.FC<{
 
     window.addEventListener('message', handleMessage);
 
+    // Ping opaque sandbox frame before 6s collapse threshold
+    const pingTimer = setTimeout(() => {
+      if (hasContentRef.current) return;
+      try {
+        iframeRef.current?.contentWindow?.postMessage(
+          { type: 'MICROEARN_AD_PING', id: frameIdRef.current },
+          '*'
+        );
+      } catch {
+        // Ignore cross-frame post errors
+      }
+    }, 5200);
+
     // 6-second fallback: collapse smoothly if ad-blocker or zero-fill prevented visible ad content
     let unmountTimer: ReturnType<typeof setTimeout> | undefined;
     const fallbackTimer = setTimeout(() => {
       if (hasContentRef.current) return;
-      const fallbackCheck = inspectIframeDomForAd(iframeRef.current);
-      if (fallbackCheck.hasContent) {
-        hasContentRef.current = true;
-        setPhase('loaded');
-        if (fallbackCheck.height > 0) {
-          setFrameHeight(Math.min(maxHeight, Math.max(50, fallbackCheck.height)));
-        }
-        return;
-      }
 
       setPhase('collapsing');
       unmountTimer = setTimeout(() => {
@@ -332,6 +307,7 @@ const AdsterraBannerUnit: React.FC<{
 
     return () => {
       window.removeEventListener('message', handleMessage);
+      clearTimeout(pingTimer);
       clearTimeout(fallbackTimer);
       if (unmountTimer) clearTimeout(unmountTimer);
     };
@@ -369,7 +345,8 @@ const AdsterraBannerUnit: React.FC<{
             ref={iframeRef}
             title="Sponsored Advertisement"
             srcDoc={srcDoc}
-            sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+            sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+            referrerPolicy="no-referrer"
             scrolling="no"
             style={{ height: `${frameHeight}px`, backgroundColor: 'transparent' }}
             className="w-full max-w-full border-0 bg-transparent overflow-hidden block transition-[height] duration-300 ease-out"
@@ -714,7 +691,11 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
 
     const handleMessage = (event: MessageEvent) => {
       try {
-        if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) {
+        if (
+          event.origin !== 'null' ||
+          !iframeRef.current ||
+          event.source !== iframeRef.current.contentWindow
+        ) {
           return;
         }
         const payload = event.data as {
@@ -745,19 +726,23 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
 
     window.addEventListener('message', handleMessage);
 
+    // Ping opaque sandbox frame before 6s auto-close threshold
+    const pingTimer = setTimeout(() => {
+      if (hasContentRef.current) return;
+      try {
+        iframeRef.current?.contentWindow?.postMessage(
+          { type: 'MICROEARN_AD_PING', id: frameIdRef.current },
+          '*'
+        );
+      } catch {
+        // Ignore cross-frame post errors
+      }
+    }, 5200);
+
     // 6-second fallback: auto-hide & close smoothly if ad-blocker or zero-fill renders nothing
     let closeTimer: ReturnType<typeof setTimeout> | undefined;
     const fallbackTimer = setTimeout(() => {
       if (hasContentRef.current) return;
-      const fallbackCheck = inspectIframeDomForAd(iframeRef.current);
-      if (fallbackCheck.hasContent) {
-        hasContentRef.current = true;
-        setPhase('loaded');
-        if (fallbackCheck.height > 0) {
-          setFrameHeight(Math.min(unit.maxHeight, Math.max(50, fallbackCheck.height)));
-        }
-        return;
-      }
 
       setPhase('collapsing');
       closeTimer = setTimeout(() => {
@@ -768,6 +753,7 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
 
     return () => {
       window.removeEventListener('message', handleMessage);
+      clearTimeout(pingTimer);
       clearTimeout(fallbackTimer);
       if (closeTimer) clearTimeout(closeTimer);
     };
@@ -823,7 +809,8 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
               ref={iframeRef}
               title="Task Sponsored Advertisement"
               srcDoc={srcDoc}
-              sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+              sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+              referrerPolicy="no-referrer"
               scrolling="no"
               style={{ height: `${frameHeight}px`, backgroundColor: 'transparent' }}
               className="w-full max-w-full border-0 bg-transparent overflow-hidden block transition-[height] duration-300 ease-out"

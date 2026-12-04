@@ -25,6 +25,9 @@ export interface UserAccount {
   referredBy?: string;
   referralsCount?: number;
   referralEarnings?: number;
+  availableSpins?: number;
+  spinState?: 'idle' | 'pending';
+  pendingSpinAtMs?: number;
 }
 
 export interface Product {
@@ -139,6 +142,7 @@ export interface Transaction {
   method?: 'bKash Personal' | 'bKash' | 'Nagad' | 'Rocket' | 'Upay';
   account?: string;
   trxId?: string;
+  refId?: string;
 }
 
 export interface WithdrawalRequest {

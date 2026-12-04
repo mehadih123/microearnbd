@@ -95,6 +95,30 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "availableSpins": {
+          "type": "number"
+        },
+        "spinState": {
+          "type": "string",
+          "enum": ["idle", "pending"],
+          "maxLength": 16
+        },
+        "pendingSpinAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSpinTxId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastWithdrawalId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -865,6 +889,12 @@
         "trxId": {
           "type": "string",
           "maxLength": 64
+        },
+        "refId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "createdAt": {
           "type": "string",

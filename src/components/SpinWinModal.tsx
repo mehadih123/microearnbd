@@ -3,11 +3,27 @@ import { X, Sparkles, Trophy, Coins, RotateCw, AlertCircle, ShieldCheck, Plus, M
 import { playSound } from '../utils/audio';
 import { Language } from '../types';
 
+interface SpinCommitResult {
+  winIndex: number;
+  expectedPrize: number;
+  remainingSpins: number;
+  pendingSpinAtMs: number;
+}
+
+interface SpinSettleResult {
+  prizeWon: number;
+  nextBalance: number;
+}
+
 interface SpinWinModalProps {
   isOpen: boolean;
   onClose: () => void;
   balance: number;
-  onSpinWin: (entryCost: number, prizeWon: number) => Promise<void> | void;
+  availableSpins: number;
+  spinState: 'idle' | 'pending';
+  onPurchaseSpins: (quantity: number) => Promise<void>;
+  onCommitSpin: () => Promise<SpinCommitResult>;
+  onSettleSpin: () => Promise<SpinSettleResult>;
   onShowToast: (msg: string) => void;
   language?: Language;
 }
@@ -16,21 +32,20 @@ export const SpinWinModal: React.FC<SpinWinModalProps> = ({
   isOpen,
   onClose,
   balance,
-  onSpinWin,
+  availableSpins,
+  spinState,
+  onPurchaseSpins,
+  onCommitSpin,
+  onSettleSpin,
   onShowToast,
   language = 'bn'
 }) => {
   const isBn = language === 'bn';
   const [isSpinning, setIsSpinning] = useState(false);
+  const [isPurchasing, setIsPurchasing] = useState(false);
   const [rotation, setRotation] = useState(0);
   const [lastWin, setLastWin] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
-
-  // Available spins state
-  const [availableSpins, setAvailableSpins] = useState<number>(() => {
-    const saved = localStorage.getItem('taskvault_spins');
-    return saved ? parseInt(saved, 10) : 0;
-  });
 
   // Spin Purchase Modal State
   const [showPurchaseModal, setShowPurchaseModal] = useState(false);
@@ -38,11 +53,21 @@ export const SpinWinModal: React.FC<SpinWinModalProps> = ({
   const [purchaseError, setPurchaseError] = useState('');
   const [isProcessingReward, setIsProcessingReward] = useState(false);
   const isMountedRef = useRef(true);
+  const spinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
+    // Remove legacy untrusted client-side spin cache
+    try {
+      localStorage.removeItem('taskvault_spins');
+    } catch {
+      // Ignore storage restrictions
+    }
     return () => {
       isMountedRef.current = false;
+      if (spinTimerRef.current) {
+        clearTimeout(spinTimerRef.current);
+      }
     };
   }, []);
 
@@ -54,7 +79,8 @@ export const SpinWinModal: React.FC<SpinWinModalProps> = ({
     { prize: 20, label: '৳20', color: '#f59e0b' }  // top-left (270° to 360°)
   ];
 
-  const handlePurchaseSpins = () => {
+  const handlePurchaseSpins = async () => {
+    if (isPurchasing) return;
     setPurchaseError('');
     const totalCost = purchaseQty * 10;
     if (balance < totalCost) {
@@ -63,19 +89,63 @@ export const SpinWinModal: React.FC<SpinWinModalProps> = ({
       return;
     }
 
-    // Deduct cost from main wallet
-    onSpinWin(totalCost, 0);
-    const newSpins = availableSpins + purchaseQty;
-    setAvailableSpins(newSpins);
-    localStorage.setItem('taskvault_spins', newSpins.toString());
-    playSound('coin');
-    setShowPurchaseModal(false);
-    onShowToast(`সফল! ৳${totalCost} দিয়ে ${purchaseQty}টি স্পিন ক্রয় সম্পন্ন হয়েছে।`);
+    setIsPurchasing(true);
+    try {
+      await onPurchaseSpins(purchaseQty);
+      if (!isMountedRef.current) return;
+      playSound('coin');
+      setShowPurchaseModal(false);
+      onShowToast(`সফল! ৳${totalCost} দিয়ে ${purchaseQty}টি স্পিন ক্রয় সম্পন্ন হয়েছে।`);
+    } catch (err: unknown) {
+      if (!isMountedRef.current) return;
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'স্পিন ক্রয় ব্যর্থ হয়েছে! আবার চেষ্টা করুন।';
+      setPurchaseError(msg);
+      playSound('error');
+    } finally {
+      if (isMountedRef.current) {
+        setIsPurchasing(false);
+      }
+    }
   };
 
-  const handleSpin = () => {
+  const handleSettlePendingRecovery = async () => {
     if (isSpinning || isProcessingReward) return;
     setErrorMessage('');
+    setIsProcessingReward(true);
+    try {
+      const settled = await onSettleSpin();
+      if (!isMountedRef.current) return;
+      setLastWin(settled.prizeWon);
+      playSound('coin');
+      onShowToast(
+        isBn
+          ? `পূর্ববর্তী স্পিনের পুরস্কার ৳${settled.prizeWon} ওয়ালেটে যুক্ত হয়েছে!`
+          : `Unsettled spin reward ৳${settled.prizeWon} credited!`
+      );
+    } catch (err: unknown) {
+      if (!isMountedRef.current) return;
+      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
+        ? err.message
+        : 'স্পিন পুরস্কার সংগ্রহ করা যায়নি!';
+      setErrorMessage(msg);
+      playSound('error');
+    } finally {
+      if (isMountedRef.current) {
+        setIsProcessingReward(false);
+      }
+    }
+  };
+
+  const handleSpin = async () => {
+    if (isSpinning || isProcessingReward || isPurchasing) return;
+    setErrorMessage('');
+
+    if (spinState === 'pending') {
+      await handleSettlePendingRecovery();
+      return;
+    }
 
     if (availableSpins <= 0) {
       playSound('click');
@@ -83,50 +153,70 @@ export const SpinWinModal: React.FC<SpinWinModalProps> = ({
       return;
     }
 
-    setIsSpinning(true);
+    setIsProcessingReward(true);
     setLastWin(null);
-    playSound('click');
 
-    // Deduct 1 spin
-    const remainingSpins = availableSpins - 1;
-    setAvailableSpins(remainingSpins);
-    localStorage.setItem('taskvault_spins', remainingSpins.toString());
+    try {
+      // Phase 1: Atomically consume 1 verified paid spin and lock server-timestamp outcome
+      const commitResult = await onCommitSpin();
+      if (!isMountedRef.current) return;
 
-    // Pick a winning index (0 to 3)
-    const winIndex = Math.floor(Math.random() * segments.length);
-    const winSlot = segments[winIndex];
+      const winIndex = Math.max(0, Math.min(segments.length - 1, commitResult.winIndex));
 
-    // Segment angle is 360 / 4 = 90 deg; align exact winning slice center to top pointer (0 deg)
-    const segAngle = 360 / segments.length;
-    const sliceCenter = winIndex * segAngle + segAngle / 2;
-    const currentMod = ((rotation % 360) + 360) % 360;
-    const targetMod = (360 - sliceCenter) % 360;
-    const delta = (targetMod - currentMod + 360) % 360;
-    const finalRot = rotation + 5 * 360 + delta;
+      // Align exact winning slice center to top pointer (0 deg)
+      const segAngle = 360 / segments.length;
+      const sliceCenter = winIndex * segAngle + segAngle / 2;
+      const currentMod = ((rotation % 360) + 360) % 360;
+      const targetMod = (360 - sliceCenter) % 360;
+      const delta = (targetMod - currentMod + 360) % 360;
+      const finalRot = rotation + 5 * 360 + delta;
 
-    setRotation(finalRot);
+      setIsProcessingReward(false);
+      setIsSpinning(true);
+      playSound('click');
+      setRotation(finalRot);
 
-    // 4 seconds animation duration
-    setTimeout(() => {
-      void (async () => {
-        if (!isMountedRef.current) return;
-        setIsSpinning(false);
-        setIsProcessingReward(true);
-
-        try {
-          await onSpinWin(0, winSlot.prize);
-
+      // Phase 2: After 4s wheel animation, settle the committed ticket atomically
+      spinTimerRef.current = setTimeout(() => {
+        void (async () => {
           if (!isMountedRef.current) return;
-          setLastWin(winSlot.prize);
-          playSound('coin');
-          onShowToast(isBn ? `অভিনন্দন! আপনি জিতেছেন ৳${winSlot.prize}!` : `Congratulations! You won ৳${winSlot.prize}!`);
-        } finally {
-          if (isMountedRef.current) {
-            setIsProcessingReward(false);
+          setIsSpinning(false);
+          setIsProcessingReward(true);
+
+          try {
+            const settled = await onSettleSpin();
+            if (!isMountedRef.current) return;
+            setLastWin(settled.prizeWon);
+            playSound('coin');
+            onShowToast(
+              isBn
+                ? `অভিনন্দন! আপনি জিতেছেন ৳${settled.prizeWon}!`
+                : `Congratulations! You won ৳${settled.prizeWon}!`
+            );
+          } catch (settleErr: unknown) {
+            if (!isMountedRef.current) return;
+            const msg = settleErr instanceof Error && settleErr.message && !settleErr.message.startsWith('{')
+              ? settleErr.message
+              : 'পুরস্কার ওয়ালেটে যোগ করতে সমস্যা হয়েছে!';
+            setErrorMessage(msg);
+            playSound('error');
+          } finally {
+            if (isMountedRef.current) {
+              setIsProcessingReward(false);
+            }
           }
-        }
-      })();
-    }, 4000);
+        })();
+      }, 4000);
+    } catch (commitErr: unknown) {
+      if (!isMountedRef.current) return;
+      setIsSpinning(false);
+      setIsProcessingReward(false);
+      const msg = commitErr instanceof Error && commitErr.message && !commitErr.message.startsWith('{')
+        ? commitErr.message
+        : 'স্পিন শুরু করা যায়নি!';
+      setErrorMessage(msg);
+      playSound('error');
+    }
   };
 
   if (!isOpen) return null;
@@ -154,11 +244,11 @@ export const SpinWinModal: React.FC<SpinWinModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              if (isSpinning || isProcessingReward) return;
+              if (isSpinning || isProcessingReward || isPurchasing) return;
               playSound('click');
               onClose();
             }}
-            disabled={isSpinning || isProcessingReward}
+            disabled={isSpinning || isProcessingReward || isPurchasing}
             className="w-10 h-10 rounded-2xl bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white dark:bg-slate-800 dark:hover:bg-rose-600 dark:text-slate-100 border-2 border-rose-200 dark:border-slate-700 font-black text-2xl leading-none flex items-center justify-center transition-all shadow-sm cursor-pointer disabled:opacity-40 shrink-0"
             aria-label="Close Spin Modal"
             title="বন্ধ করুন (×)"
@@ -310,12 +400,21 @@ export const SpinWinModal: React.FC<SpinWinModalProps> = ({
           </div>
         )}
 
-        {/* Action Controls: Spin Button or Buy Spins */}
+        {/* Action Controls: Settle Pending, Spin Button, or Buy Spins */}
         <div className="space-y-2">
-          {availableSpins > 0 ? (
+          {spinState === 'pending' && !isSpinning ? (
+            <button
+              onClick={handleSettlePendingRecovery}
+              disabled={isProcessingReward}
+              className="w-full py-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 text-white font-black text-sm sm:text-base shadow-xl shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+            >
+              <Coins className="w-5 h-5" />
+              <span>{isProcessingReward ? 'পুরস্কার সংগ্রহ হচ্ছে...' : 'অসমাপ্ত স্পিনের পুরস্কার সংগ্রহ করুন'}</span>
+            </button>
+          ) : availableSpins > 0 || isSpinning || isProcessingReward ? (
             <button
               onClick={handleSpin}
-              disabled={isSpinning || isProcessingReward}
+              disabled={isSpinning || isProcessingReward || isPurchasing}
               className="w-full py-4 rounded-2xl bg-gradient-to-r from-purple-600 via-indigo-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white font-black text-sm sm:text-base shadow-xl shadow-purple-600/30 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transform active:scale-95"
             >
               {isSpinning ? (
@@ -326,7 +425,7 @@ export const SpinWinModal: React.FC<SpinWinModalProps> = ({
               ) : isProcessingReward ? (
                 <span className="flex items-center gap-2">
                   <RotateCw className="w-5 h-5 animate-spin" />
-                  <span>{isBn ? 'পুরস্কার ওয়ালেটে যোগ হচ্ছে...' : 'Processing Spin Reward...'}</span>
+                  <span>{isBn ? 'সার্ভার ভেরিফিকেশন চলছে...' : 'Verifying Spin Reward...'}</span>
                 </span>
               ) : (
                 <>
@@ -347,7 +446,8 @@ export const SpinWinModal: React.FC<SpinWinModalProps> = ({
 
           <button
             onClick={() => { playSound('click'); setShowPurchaseModal(true); }}
-            className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+            disabled={isSpinning || isProcessingReward}
+            className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <span>+ অতিরিক্ত স্পিন প্যাক কিনুন (+ / -)</span>
           </button>
@@ -355,7 +455,7 @@ export const SpinWinModal: React.FC<SpinWinModalProps> = ({
 
         <div className="mt-3 text-center text-[11px] text-slate-400 flex items-center justify-center gap-1">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-          <span>ফেয়ার এলগরিদম • সরাসরি ওয়ালেট থেকে ১০ টাকা কর্তন ও ইনস্ট্যান্ট পেআউট</span>
+          <span>সার্ভার-ভেরিফায়েড স্পিন টিকিট • সরাসরি ওয়ালেট থেকে ১০ টাকা কর্তন ও ইনস্ট্যান্ট পেআউট</span>
         </div>
 
         </div>
@@ -377,8 +477,9 @@ export const SpinWinModal: React.FC<SpinWinModalProps> = ({
               </div>
               <button
                 type="button"
+                disabled={isPurchasing}
                 onClick={() => setShowPurchaseModal(false)}
-                className="w-9 h-9 rounded-2xl bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white dark:bg-slate-800 dark:hover:bg-rose-600 dark:text-slate-100 border-2 border-rose-200 dark:border-slate-700 font-black text-xl leading-none flex items-center justify-center transition-all cursor-pointer shrink-0"
+                className="w-9 h-9 rounded-2xl bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white dark:bg-slate-800 dark:hover:bg-rose-600 dark:text-slate-100 border-2 border-rose-200 dark:border-slate-700 font-black text-xl leading-none flex items-center justify-center transition-all cursor-pointer shrink-0 disabled:opacity-40"
                 aria-label="Close Spin Purchase Modal"
                 title="বন্ধ করুন (×)"
               >
@@ -399,8 +500,9 @@ export const SpinWinModal: React.FC<SpinWinModalProps> = ({
               <div className="flex items-center justify-center gap-4">
                 <button
                   type="button"
+                  disabled={isPurchasing}
                   onClick={() => { playSound('click'); setPurchaseQty(prev => Math.max(1, prev - 1)); }}
-                  className="w-10 h-10 rounded-2xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-purple-600 hover:text-white text-lg font-black flex items-center justify-center transition-colors shadow-sm cursor-pointer"
+                  className="w-10 h-10 rounded-2xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-purple-600 hover:text-white text-lg font-black flex items-center justify-center transition-colors shadow-sm cursor-pointer disabled:opacity-40"
                 >
                   <Minus className="w-4 h-4" />
                 </button>
@@ -411,8 +513,9 @@ export const SpinWinModal: React.FC<SpinWinModalProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => { playSound('click'); setPurchaseQty(prev => prev + 1); }}
-                  className="w-10 h-10 rounded-2xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-purple-600 hover:text-white text-lg font-black flex items-center justify-center transition-colors shadow-sm cursor-pointer"
+                  disabled={isPurchasing}
+                  onClick={() => { playSound('click'); setPurchaseQty(prev => Math.min(500, prev + 1)); }}
+                  className="w-10 h-10 rounded-2xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-purple-600 hover:text-white text-lg font-black flex items-center justify-center transition-colors shadow-sm cursor-pointer disabled:opacity-40"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -440,15 +543,17 @@ export const SpinWinModal: React.FC<SpinWinModalProps> = ({
             <div className="flex gap-2 pt-1">
               <button
                 type="button"
+                disabled={isPurchasing}
                 onClick={handlePurchaseSpins}
-                className="flex-1 py-3 rounded-2xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 text-white font-bold text-xs shadow-lg shadow-purple-600/30 cursor-pointer"
+                className="flex-1 py-3 rounded-2xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 text-white font-bold text-xs shadow-lg shadow-purple-600/30 cursor-pointer disabled:opacity-50"
               >
-                ৳{purchaseQty * 10} দিয়ে ক্রয় নিশ্চিত করুন
+                {isPurchasing ? 'প্রসেসিং...' : `৳${purchaseQty * 10} দিয়ে ক্রয় নিশ্চিত করুন`}
               </button>
               <button
                 type="button"
+                disabled={isPurchasing}
                 onClick={() => setShowPurchaseModal(false)}
-                className="px-4 py-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold text-xs cursor-pointer"
+                className="px-4 py-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold text-xs cursor-pointer disabled:opacity-50"
               >
                 বাতিল
               </button>

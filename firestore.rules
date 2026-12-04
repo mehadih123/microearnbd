@@ -38,6 +38,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Deterministic server-timestamp-seeded Spin-to-Win prize derivation (5, 10, 15, or 20 BDT)
+    function expectedSpinPrize(ts) {
+      return (ts.toMillis() % 4 == 0) ? 5
+        : ((ts.toMillis() % 4 == 1) ? 10
+          : ((ts.toMillis() % 4 == 2) ? 15 : 20));
+    }
+
     // Zero-DB-read check for bootstrapped master admin (safe inside list and write rules)
     function isBootstrappedAdmin() {
       return isVerifiedUser()
@@ -74,7 +81,8 @@ service cloud.firestore {
           'uid', 'name', 'role', 'balance', 'pendingEscrowBalance',
           'coins', 'memberTier', 'isBlocked', 'blockReason', 'blockedAt',
           'joinedDate', 'referralCode', 'referredBy', 'referralsCount', 'referralEarnings',
-          'lastGiftClaimCode', 'createdAt', 'updatedAt'
+          'lastGiftClaimCode', 'availableSpins', 'spinState', 'pendingSpinAt',
+          'lastSpinTxId', 'lastWithdrawalId', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
@@ -92,6 +100,11 @@ service cloud.firestore {
         && (!('referralsCount' in data) || ((data.referralsCount is int || data.referralsCount is number) && data.referralsCount >= 0))
         && (!('referralEarnings' in data) || (data.referralEarnings is number && data.referralEarnings >= 0))
         && (!('lastGiftClaimCode' in data) || isValidId(data.lastGiftClaimCode))
+        && (!('availableSpins' in data) || (data.availableSpins is int && data.availableSpins >= 0 && data.availableSpins <= 10000))
+        && (!('spinState' in data) || (data.spinState is string && data.spinState.size() <= 16 && data.spinState in ['idle', 'pending']))
+        && (!('pendingSpinAt' in data) || data.pendingSpinAt is timestamp)
+        && (!('lastSpinTxId' in data) || isValidId(data.lastSpinTxId))
+        && (!('lastWithdrawalId' in data) || isValidId(data.lastWithdrawalId))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -312,7 +325,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'userId', 'type', 'title', 'amount', 'date',
-          'status', 'method', 'account', 'trxId', 'createdAt', 'updatedAt'
+          'status', 'method', 'account', 'trxId', 'refId', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.userId)
@@ -325,6 +338,7 @@ service cloud.firestore {
         && (!('method' in data) || (data.method is string && data.method.size() <= 32))
         && (!('account' in data) || (data.account is string && data.account.size() <= 32))
         && (!('trxId' in data) || (data.trxId is string && data.trxId.size() <= 64))
+        && (!('refId' in data) || isValidId(data.refId))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -471,6 +485,59 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidReferralCodeLookup(data) {
+      return data.keys().hasAll(['id', 'referrerId', 'referrerName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'referrerId', 'referrerName', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.referrerId)
+        && data.referrerName is string && data.referrerName.size() >= 1 && data.referrerName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReferralDevice(data) {
+      return data.keys().hasAll(['id', 'firstUserId', 'accountCount', 'lastSignupAtMs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'firstUserId', 'accountCount', 'lastSignupAtMs', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.firstUserId)
+        && data.accountCount is int && data.accountCount >= 1 && data.accountCount <= 100000
+        && (data.lastSignupAtMs is int || data.lastSignupAtMs is number) && data.lastSignupAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReferralRecord(data) {
+      return data.keys().hasAll([
+          'id', 'referrerId', 'referrerName', 'referredUserId', 'referredUserName',
+          'deviceHash', 'deviceMarkerId', 'suspicionReasons', 'bonusAmount',
+          'bonusCredited', 'status', 'date', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'referrerId', 'referrerName', 'referredUserId', 'referredUserName',
+          'deviceHash', 'deviceMarkerId', 'suspicionReasons', 'bonusAmount',
+          'bonusCredited', 'status', 'payoutTransactionId', 'rejectReason',
+          'reviewedBy', 'date', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.referrerId)
+        && data.referrerName is string && data.referrerName.size() >= 1 && data.referrerName.size() <= 100
+        && isValidId(data.referredUserId)
+        && data.referredUserName is string && data.referredUserName.size() >= 1 && data.referredUserName.size() <= 100
+        && isValidId(data.deviceHash)
+        && isValidId(data.deviceMarkerId)
+        && data.suspicionReasons is list && data.suspicionReasons.size() <= 10
+        && (data.suspicionReasons.size() == 0 || (data.suspicionReasons[0] is string && data.suspicionReasons[0].size() <= 120))
+        && (data.bonusAmount is int || data.bonusAmount is number) && data.bonusAmount == 2
+        && data.bonusCredited is bool
+        && data.status is string && data.status.size() <= 24 && data.status in ['approved_auto', 'flagged_pending', 'approved_admin', 'rejected']
+        && (!('payoutTransactionId' in data) || isValidId(data.payoutTransactionId))
+        && (!('rejectReason' in data) || (data.rejectReason is string && data.rejectReason.size() <= 300))
+        && (!('reviewedBy' in data) || isValidId(data.reviewedBy))
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // COLLECTION 1: /admins/{adminId}
     // =========================================================================
@@ -509,6 +576,13 @@ service cloud.firestore {
         && incoming().pendingEscrowBalance == 0
         && incoming().coins <= 5000
         && incoming().isBlocked == false
+        && (!('referralsCount' in incoming()) || incoming().referralsCount == 0)
+        && (!('referralEarnings' in incoming()) || incoming().referralEarnings == 0)
+        && (!('availableSpins' in incoming()) || incoming().availableSpins == 0)
+        && (!('spinState' in incoming()) || incoming().spinState == 'idle')
+        && !('pendingSpinAt' in incoming())
+        && !('lastSpinTxId' in incoming())
+        && !('lastWithdrawalId' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/users/$(userId)/private/pii);
@@ -521,16 +595,17 @@ service cloud.firestore {
         && incoming().joinedDate == existing().joinedDate
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Admin Management Override (Block/Unblock, Escrow Release, Refund, Balance Adjust)
+          // Action 1: Admin Management Override (Block/Unblock, Escrow Release, Refund, Referral Approve, Balance Adjust)
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'role', 'balance', 'pendingEscrowBalance', 'coins', 'memberTier',
+            'referralsCount', 'referralEarnings',
             'isBlocked', 'blockReason', 'blockedAt', 'updatedAt'
           ]))
           ||
-          // Action 2: Owner Task Coin Reward (+50 coins per Math / Quiz / Captcha)
+          // Action 2: Owner Task Coin Reward (+20 coins per Math / Quiz / Captcha)
           (isOwner(userId) && existing().isBlocked == false
             && incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'updatedAt'])
-            && incoming().coins == existing().coins + 50)
+            && incoming().coins == existing().coins + 20)
           ||
           // Action 3: Owner Instant 1,000 Coins -> +1 BDT Conversion
           (isOwner(userId) && existing().isBlocked == false && existing().coins >= 1000
@@ -538,31 +613,86 @@ service cloud.firestore {
             && incoming().coins == existing().coins - 1000
             && incoming().balance == existing().balance + 1)
           ||
-          // Action 4: Owner Withdrawal or Spin Purchase Balance Deduction (self escrow accrual removed; escrow is admin-managed per shipped order)
+          // Action 4: Owner Atomic Withdrawal Balance Deduction (strictly anchored to pending withdrawal doc)
           (isOwner(userId) && existing().isBlocked == false
-            && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'updatedAt'])
-            && incoming().balance < existing().balance
+            && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastWithdrawalId', 'updatedAt'])
+            && 'lastWithdrawalId' in incoming()
+            && isValidId(incoming().lastWithdrawalId)
+            && (!('lastWithdrawalId' in existing()) || incoming().lastWithdrawalId != existing().lastWithdrawalId)
+            && !exists(/databases/$(database)/documents/withdrawals/$(incoming().lastWithdrawalId))
+            && existsAfter(/databases/$(database)/documents/withdrawals/$(incoming().lastWithdrawalId))
+            && getAfter(/databases/$(database)/documents/withdrawals/$(incoming().lastWithdrawalId)).data.userId == userId
+            && getAfter(/databases/$(database)/documents/withdrawals/$(incoming().lastWithdrawalId)).data.status == 'pending'
             && incoming().balance >= 0
-            && incoming().balance >= existing().balance - 500000)
+            && incoming().balance <= existing().balance - getAfter(/databases/$(database)/documents/withdrawals/$(incoming().lastWithdrawalId)).data.amount + 0.01
+            && incoming().balance >= existing().balance - getAfter(/databases/$(database)/documents/withdrawals/$(incoming().lastWithdrawalId)).data.amount - 0.01)
           ||
-          // Action 6: Owner Spin-to-Win Exact Prize Credit (+5, +10, +15, +20)
+          // Action 5: Owner Atomic Spin Pack Purchase (10 BDT per spin + verified ledger transaction)
           (isOwner(userId) && existing().isBlocked == false
-            && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'updatedAt'])
-            && (
-              incoming().balance == existing().balance + 5 ||
-              incoming().balance == existing().balance + 10 ||
-              incoming().balance == existing().balance + 15 ||
-              incoming().balance == existing().balance + 20
-            ))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'availableSpins', 'lastSpinTxId', 'updatedAt'])
+            && 'availableSpins' in incoming()
+            && incoming().availableSpins is int
+            && incoming().availableSpins > (('availableSpins' in existing()) ? existing().availableSpins : 0)
+            && incoming().availableSpins <= (('availableSpins' in existing()) ? existing().availableSpins : 0) + 500
+            && 'lastSpinTxId' in incoming()
+            && isValidId(incoming().lastSpinTxId)
+            && (!('lastSpinTxId' in existing()) || incoming().lastSpinTxId != existing().lastSpinTxId)
+            && !exists(/databases/$(database)/documents/transactions/$(incoming().lastSpinTxId))
+            && existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastSpinTxId))
+            && incoming().balance >= 0
+            && incoming().balance <= existing().balance - ((incoming().availableSpins - (('availableSpins' in existing()) ? existing().availableSpins : 0)) * 10) + 0.01
+            && incoming().balance >= existing().balance - ((incoming().availableSpins - (('availableSpins' in existing()) ? existing().availableSpins : 0)) * 10) - 0.01)
+          ||
+          // Action 6A: Owner Spin Start Ticket Commit (Consumes 1 paid spin & locks server timestamp entropy)
+          (isOwner(userId) && existing().isBlocked == false
+            && 'availableSpins' in existing()
+            && existing().availableSpins is int
+            && existing().availableSpins >= 1
+            && (!('spinState' in existing()) || existing().spinState == 'idle')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['availableSpins', 'spinState', 'pendingSpinAt', 'updatedAt'])
+            && incoming().availableSpins == existing().availableSpins - 1
+            && incoming().spinState == 'pending'
+            && incoming().pendingSpinAt == request.time)
+          ||
+          // Action 6B: Owner Spin-to-Win Settlement (Exact server-timestamp-derived prize + ledger tx)
+          (isOwner(userId) && existing().isBlocked == false
+            && 'spinState' in existing()
+            && existing().spinState == 'pending'
+            && 'pendingSpinAt' in existing()
+            && existing().pendingSpinAt is timestamp
+            && incoming().diff(existing()).affectedKeys().hasOnly(['spinState', 'balance', 'lastSpinTxId', 'updatedAt'])
+            && incoming().spinState == 'idle'
+            && 'lastSpinTxId' in incoming()
+            && isValidId(incoming().lastSpinTxId)
+            && (!('lastSpinTxId' in existing()) || incoming().lastSpinTxId != existing().lastSpinTxId)
+            && !exists(/databases/$(database)/documents/transactions/$(incoming().lastSpinTxId))
+            && existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastSpinTxId))
+            && incoming().balance >= existing().balance + expectedSpinPrize(existing().pendingSpinAt) - 0.01
+            && incoming().balance <= existing().balance + expectedSpinPrize(existing().pendingSpinAt) + 0.01)
           ||
           // Action 7: Owner Display Name Update
           (isOwner(userId) && existing().isBlocked == false
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']))
           ||
-          // Action 8: Referral count increment / referral tracking
+          // Action 8: Atomic New-User Clean Referral Credit (+2 BDT, +1 referralsCount, +2 referralEarnings)
           (isVerifiedUser() && existing().isBlocked == false
-            && incoming().diff(existing()).affectedKeys().hasOnly(['referralsCount', 'updatedAt'])
-            && incoming().referralsCount >= existing().referralsCount)
+            && userId != request.auth.uid
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && 'referredBy' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy == userId
+            && !exists(/databases/$(database)/documents/referrals/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/referrals/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerId == userId
+            && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referredUserId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.bonusAmount == 2
+            && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.bonusCredited == true
+            && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.status == 'approved_auto'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'referralsCount', 'referralEarnings', 'updatedAt'])
+            && incoming().balance >= existing().balance + 1.99
+            && incoming().balance <= existing().balance + 2.01
+            && incoming().referralsCount == (('referralsCount' in existing()) ? existing().referralsCount : 0) + 1
+            && incoming().referralEarnings >= (('referralEarnings' in existing()) ? existing().referralEarnings : 0) + 1.99
+            && incoming().referralEarnings <= (('referralEarnings' in existing()) ? existing().referralEarnings : 0) + 2.01)
           ||
           // Action 9: Owner Atomic Gift Code Coin Credit (verified against gift_codes & claims atomically)
           (isOwner(userId) && existing().isBlocked == false
@@ -937,7 +1067,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // COLLECTION 9: /transactions/{transactionId} (Financial Ledger)
+    // COLLECTION 9: /transactions/{transactionId} (Hardened Financial Ledger)
     // =========================================================================
     match /transactions/{transactionId} {
       allow get: if isSignedIn() && isValidId(transactionId) && (existing().userId == request.auth.uid || isAdmin());
@@ -953,9 +1083,86 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          isAdmin() ||
+          isAdmin()
+          ||
+          // 1. Atomic Coin Conversion (1,000 coins -> +1 BDT)
           (incoming().userId == request.auth.uid
-            && exists(/databases/$(database)/documents/users/$(request.auth.uid)))
+            && incoming().type in ['quiz_reward', 'coin_convert']
+            && incoming().amount == 1
+            && incoming().status == 'completed'
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins >= 1000
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins
+                == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins - 1000
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance
+                >= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance + 0.99
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance
+                <= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance + 1.01)
+          ||
+          // 2. Atomic Spin Pack Purchase or Spin Win Settlement (coupled to users/{uid}.lastSpinTxId)
+          (incoming().userId == request.auth.uid
+            && incoming().type == 'spin_game'
+            && incoming().status == 'completed'
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && 'lastSpinTxId' in getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastSpinTxId == transactionId
+            && (
+              (getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance
+                  < get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance
+                && incoming().amount
+                    >= (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance
+                        - getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance) - 0.01
+                && incoming().amount
+                    <= (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance
+                        - getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance) + 0.01)
+              ||
+              ('spinState' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+                && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.spinState == 'pending'
+                && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.spinState == 'idle'
+                && 'pendingSpinAt' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+                && incoming().amount == expectedSpinPrize(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.pendingSpinAt))
+            ))
+          ||
+          // 3. Atomic Gift Code Redemption (coupled to gift_codes/{code}/claims/{uid})
+          (incoming().userId == request.auth.uid
+            && incoming().type == 'gift_code'
+            && incoming().status == 'completed'
+            && 'refId' in incoming()
+            && !exists(/databases/$(database)/documents/gift_codes/$(incoming().refId)/claims/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/gift_codes/$(incoming().refId)/claims/$(request.auth.uid))
+            && incoming().amount == getAfter(/databases/$(database)/documents/gift_codes/$(incoming().refId)/claims/$(request.auth.uid)).data.rewardAmount)
+          ||
+          // 4. Atomic Withdrawal Ledger Record (coupled to pending withdrawal doc)
+          (incoming().userId == request.auth.uid
+            && incoming().type == 'withdrawal'
+            && incoming().status == 'pending'
+            && 'refId' in incoming()
+            && !exists(/databases/$(database)/documents/withdrawals/$(incoming().refId))
+            && existsAfter(/databases/$(database)/documents/withdrawals/$(incoming().refId))
+            && getAfter(/databases/$(database)/documents/withdrawals/$(incoming().refId)).data.userId == request.auth.uid
+            && incoming().amount == getAfter(/databases/$(database)/documents/withdrawals/$(incoming().refId)).data.amount)
+          ||
+          // 5. Atomic User Micro-Job Posting Fee Record (pending admin verification)
+          (incoming().userId == request.auth.uid
+            && incoming().type == 'job_posting'
+            && incoming().status == 'pending'
+            && 'refId' in incoming()
+            && !exists(/databases/$(database)/documents/jobs/$(incoming().refId))
+            && existsAfter(/databases/$(database)/documents/jobs/$(incoming().refId))
+            && getAfter(/databases/$(database)/documents/jobs/$(incoming().refId)).data.authorId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/jobs/$(incoming().refId)).data.status == 'pending_admin_approval')
+          ||
+          // 6. Clean Auto-Referral Bonus (+2 BDT to referrer upon verified clean device signup)
+          (incoming().userId != request.auth.uid
+            && incoming().type == 'referral_bonus'
+            && incoming().amount == 2
+            && incoming().status == 'completed'
+            && !exists(/databases/$(database)/documents/referrals/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/referrals/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerId == incoming().userId
+            && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referredUserId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.status == 'approved_auto'
+            && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.payoutTransactionId == transactionId)
         );
 
       allow update: if isVerifiedUser()
@@ -1195,6 +1402,172 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'enabled', 'provider', 'apiKey', 'updatedBy', 'updatedAt'
         ]);
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // COLLECTION 15: /referralCodes/{codeId} (Non-PII Referral Code Lookup)
+    // =========================================================================
+    match /referralCodes/{codeId} {
+      allow get: if isSignedIn() && isValidId(codeId);
+      allow list: if isSignedIn() && isBootstrappedAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(codeId)
+        && isValidReferralCodeLookup(incoming())
+        && incoming().id == codeId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (incoming().referrerId == request.auth.uid
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && (
+              codeId == request.auth.uid ||
+              ('referralCode' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+                && codeId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.referralCode)
+            ))
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(codeId)
+        && isValidReferralCodeLookup(incoming())
+        && incoming().id == existing().id
+        && incoming().referrerId == existing().referrerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().referrerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['referrerName', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(codeId) && (existing().referrerId == request.auth.uid || isAdmin());
+    }
+
+    // =========================================================================
+    // COLLECTION 16: /referralDevices/{deviceHash} (Device Fingerprint Multi-Account Guard)
+    // =========================================================================
+    match /referralDevices/{deviceHash} {
+      allow get: if isVerifiedUser() && isValidId(deviceHash);
+      allow list: if isSignedIn() && isBootstrappedAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(deviceHash)
+        && isValidReferralDevice(incoming())
+        && incoming().id == deviceHash
+        && incoming().firstUserId == request.auth.uid
+        && incoming().accountCount == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(deviceHash)
+        && isValidReferralDevice(incoming())
+        && incoming().id == existing().id
+        && incoming().firstUserId == existing().firstUserId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['accountCount', 'lastSignupAtMs', 'updatedAt'])
+            && incoming().accountCount == existing().accountCount + 1)
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(deviceHash) && isAdmin();
+    }
+
+    // =========================================================================
+    // COLLECTION 17: /referrals/{referredUserId} (Referral Attribution & Admin Hold Queue)
+    // =========================================================================
+    match /referrals/{referredUserId} {
+      allow get: if isSignedIn() && isValidId(referredUserId) && (
+        isOwner(referredUserId) ||
+        (resource != null && existing().referrerId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        isBootstrappedAdmin() ||
+        existing().referrerId == request.auth.uid ||
+        existing().referredUserId == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(referredUserId)
+        && isOwner(referredUserId)
+        && isValidReferralRecord(incoming())
+        && incoming().id == referredUserId
+        && incoming().referredUserId == request.auth.uid
+        && incoming().referrerId != request.auth.uid
+        && incoming().bonusAmount == 2
+        && !('rejectReason' in incoming())
+        && !('reviewedBy' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBlocked == false
+        && 'referredBy' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy == incoming().referrerId
+        && exists(/databases/$(database)/documents/users/$(incoming().referrerId))
+        && (
+          // Path A: Flagged / suspicious / same-device / rapid / bot signup -> hold cleanly without crediting ৳2
+          (incoming().status == 'flagged_pending'
+            && incoming().bonusCredited == false
+            && !('payoutTransactionId' in incoming())
+            && incoming().suspicionReasons.size() >= 1)
+          ||
+          // Path B: Clean verified first-time device -> atomic ৳2 credit to referrer + ledger entry
+          (incoming().status == 'approved_auto'
+            && incoming().bonusCredited == true
+            && incoming().suspicionReasons.size() == 0
+            && 'payoutTransactionId' in incoming()
+            && exists(/databases/$(database)/documents/referralDevices/$(incoming().deviceHash))
+            && get(/databases/$(database)/documents/referralDevices/$(incoming().deviceHash)).data.firstUserId == request.auth.uid
+            && get(/databases/$(database)/documents/referralDevices/$(incoming().deviceHash)).data.accountCount == 1
+            && getAfter(/databases/$(database)/documents/users/$(incoming().referrerId)).data.balance
+                >= get(/databases/$(database)/documents/users/$(incoming().referrerId)).data.balance + 1.99
+            && getAfter(/databases/$(database)/documents/users/$(incoming().referrerId)).data.balance
+                <= get(/databases/$(database)/documents/users/$(incoming().referrerId)).data.balance + 2.01
+            && !exists(/databases/$(database)/documents/transactions/$(incoming().payoutTransactionId))
+            && existsAfter(/databases/$(database)/documents/transactions/$(incoming().payoutTransactionId)))
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(referredUserId)
+        && isValidReferralRecord(incoming())
+        && incoming().id == existing().id
+        && incoming().referrerId == existing().referrerId
+        && incoming().referredUserId == existing().referredUserId
+        && incoming().deviceHash == existing().deviceHash
+        && incoming().deviceMarkerId == existing().deviceMarkerId
+        && incoming().bonusAmount == existing().bonusAmount
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && existing().status == 'flagged_pending'
+        && existing().bonusCredited == false
+        && (
+          (incoming().status == 'approved_admin'
+            && incoming().bonusCredited == true
+            && 'payoutTransactionId' in incoming()
+            && 'reviewedBy' in incoming()
+            && incoming().reviewedBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'bonusCredited', 'payoutTransactionId', 'reviewedBy', 'updatedAt'
+            ]))
+          ||
+          (incoming().status == 'rejected'
+            && incoming().bonusCredited == false
+            && 'rejectReason' in incoming()
+            && 'reviewedBy' in incoming()
+            && incoming().reviewedBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'bonusCredited', 'rejectReason', 'reviewedBy', 'updatedAt'
+            ]))
+        );
 
       allow delete: if false;
     }

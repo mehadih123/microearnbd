@@ -65,7 +65,7 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     operation: 'update',
     auth: { uid: 'user_1', email: 'u1@example.com', email_verified: true },
     payload: {
-      coins: 50,
+      coins: 20,
       isSuperAdmin: true
     },
     expected: 'PERMISSION_DENIED'
@@ -205,6 +205,90 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     operation: 'list',
     auth: { uid: 'user_1', email: 'u1@example.com', email_verified: true },
     expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 13,
+    name: 'Cross-User Referral Count & Balance Spoofing Without Atomic Referral Doc',
+    collectionPath: '/users/referrer_uid',
+    operation: 'update',
+    auth: { uid: 'attacker_uid', email: 'atk@example.com', email_verified: true },
+    payload: {
+      balance: 2,
+      referralsCount: 1,
+      referralEarnings: 2
+    },
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 14,
+    name: 'Same-Device Multi-Account Referral Auto-Approval Spoofing',
+    collectionPath: '/referrals/new_user_2',
+    operation: 'create',
+    auth: { uid: 'new_user_2', email: 'u2@example.com', email_verified: true },
+    payload: {
+      id: 'new_user_2',
+      referrerId: 'referrer_uid',
+      referredUserId: 'new_user_2',
+      bonusAmount: 2,
+      bonusCredited: true,
+      status: 'approved_auto',
+      suspicionReasons: []
+    },
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 15,
+    name: 'Non-Admin Approval Override on Held Referral Record',
+    collectionPath: '/referrals/flagged_uid',
+    operation: 'update',
+    auth: { uid: 'user_1', email: 'u1@example.com', email_verified: true },
+    payload: {
+      status: 'approved_admin',
+      bonusCredited: true,
+      reviewedBy: 'user_1'
+    },
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 16,
+    name: 'Spin-to-Win Free +20 BDT Balance Spoof Without Pending Spin Ticket',
+    collectionPath: '/users/user_1',
+    operation: 'update',
+    auth: { uid: 'user_1', email: 'u1@example.com', email_verified: true },
+    payload: {
+      balance: 20
+    },
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 17,
+    name: 'Spin-to-Win Prize Override (Claiming +20 BDT When Server Timestamp Mod 4 != 3)',
+    collectionPath: '/users/user_1',
+    operation: 'update',
+    auth: { uid: 'user_1', email: 'u1@example.com', email_verified: true },
+    payload: {
+      spinState: 'idle',
+      balance: 999,
+      lastSpinTxId: 'TX-SPIN-SPOOF'
+    },
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 18,
+    name: 'Forged Completed Transaction Injection on /transactions',
+    collectionPath: '/transactions/tx_forged_1',
+    operation: 'create',
+    auth: { uid: 'user_1', email: 'u1@example.com', email_verified: true },
+    payload: {
+      id: 'tx_forged_1',
+      userId: 'user_1',
+      type: 'micro_job',
+      title: 'Forged Payout',
+      amount: 5000,
+      date: 'Today',
+      status: 'completed'
+    },
+    expected: 'PERMISSION_DENIED'
   }
 ];
 
@@ -217,6 +301,11 @@ export function verifyRulesStaticAssertions(rulesPath = './firestore.rules'): bo
     'request.auth.token.email_verified == true',
     'existsAfter(/databases/$(database)/documents/users/$(userId)/private/pii)',
     'isValidUserProfile(incoming())',
+    'incoming().coins == existing().coins + 20',
+    'expectedSpinPrize(ts)',
+    "incoming().spinState == 'pending'",
+    'incoming().pendingSpinAt == request.time',
+    'expectedSpinPrize(existing().pendingSpinAt)',
     'isValidProduct(incoming())',
     'isValidOrder(incoming())',
     'isValidWithdrawal(incoming())',
@@ -224,7 +313,11 @@ export function verifyRulesStaticAssertions(rulesPath = './firestore.rules'): bo
     'isValidFeedback(incoming())',
     'isValidTransaction(incoming())',
     'isValidSupportMessage(incoming())',
-    'isValidAdsConfig(incoming())'
+    'isValidAdsConfig(incoming())',
+    'isValidReferralCodeLookup(incoming())',
+    'isValidReferralDevice(incoming())',
+    'isValidReferralRecord(incoming())',
+    "incoming().status == 'flagged_pending'"
   ];
   for (const guard of requiredGuards) {
     if (!rules.includes(guard)) {

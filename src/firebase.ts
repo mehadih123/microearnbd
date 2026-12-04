@@ -573,6 +573,8 @@ async function ensureFirestoreUserProfileInternal(
         referredBy: validReferrerId,
         referralsCount: 0,
         referralEarnings: 0,
+        availableSpins: 0,
+        spinState: 'idle',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
@@ -608,7 +610,9 @@ async function ensureFirestoreUserProfileInternal(
         referralCode: refCode,
         referredBy: validReferrerId,
         referralsCount: 0,
-        referralEarnings: 0
+        referralEarnings: 0,
+        availableSpins: 0,
+        spinState: 'idle'
       };
     } catch (firstErr) {
       // Handle race condition if another tab/listener created the doc concurrently, or token propagation delay
@@ -641,7 +645,9 @@ async function ensureFirestoreUserProfileInternal(
               referralCode: refCode,
               referredBy: validReferrerId,
               referralsCount: 0,
-              referralEarnings: 0
+              referralEarnings: 0,
+              availableSpins: 0,
+              spinState: 'idle'
             };
           }
         } catch (retryErr) {
@@ -717,7 +723,13 @@ async function ensureFirestoreUserProfileInternal(
     referralCode: existingRefCode,
     referredBy: (profileData.referredBy as string) || undefined,
     referralsCount: Number(profileData.referralsCount || 0),
-    referralEarnings: Number(profileData.referralEarnings || 0)
+    referralEarnings: Number(profileData.referralEarnings || 0),
+    availableSpins: Math.max(0, Math.floor(Number(profileData.availableSpins || 0))),
+    spinState: profileData.spinState === 'pending' ? 'pending' : 'idle',
+    pendingSpinAtMs:
+      typeof profileData.pendingSpinAt?.toMillis === 'function'
+        ? profileData.pendingSpinAt.toMillis()
+        : undefined
   };
 }
 
@@ -941,44 +953,48 @@ export async function convertFirestoreUserCoins(uid: string): Promise<void> {
   }
 }
 
-export async function atomicSpinBalanceUpdate(
+const SPIN_PRIZES = [5, 10, 15, 20] as const;
+
+export function deriveSpinResultFromTimestampMs(ms: number): {
+  winIndex: number;
+  prizeWon: number;
+} {
+  const safeMs = Math.max(0, Math.floor(ms));
+  const winIndex = safeMs % 4;
+  return {
+    winIndex,
+    prizeWon: SPIN_PRIZES[winIndex]
+  };
+}
+
+export async function purchaseSpinPackAtomic(
   uid: string,
-  entryCost: number,
-  prizeWon: number
-): Promise<void> {
+  quantity: number
+): Promise<{ availableSpins: number; totalCost: number }> {
   const fbUser = auth.currentUser;
   if (!fbUser) {
-    throw new Error('স্পিন খেলতে আগে লগইন করুন!');
+    throw new Error('স্পিন কিনতে আগে লগইন করুন!');
   }
   const safeUid = sanitizeId(fbUser.uid);
   if (sanitizeId(uid) !== safeUid) {
     throw new Error('অননুমোদিত অ্যাকাউন্ট অনুরোধ!');
   }
 
-  const isPurchase =
-    prizeWon === 0 &&
-    Number.isFinite(entryCost) &&
-    entryCost >= 10 &&
-    entryCost <= 5000 &&
-    entryCost % 10 === 0;
-  const isPrizeWin =
-    entryCost === 0 &&
-    Number.isFinite(prizeWon) &&
-    (prizeWon === 5 || prizeWon === 10 || prizeWon === 15 || prizeWon === 20);
-
-  if (!isPurchase && !isPrizeWin) {
-    throw new Error('অবৈধ স্পিন লেনদেন প্রত্যাখ্যান করা হয়েছে!');
+  const qty = Math.floor(Number(quantity));
+  if (!Number.isInteger(qty) || qty < 1 || qty > 500) {
+    throw new Error('একসাথে ১ থেকে ৫০০টি স্পিন কেনা যাবে!');
   }
+  const totalCost = qty * 10;
 
   const userRef = doc(db, 'users', safeUid);
   const txId = sanitizeId(
-    'TX-SPIN-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(100 + Math.random() * 900)
+    'TX-SPIN-BUY-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(100 + Math.random() * 900)
   );
   const txRef = doc(db, 'transactions', txId);
   const path = `users/${safeUid}`;
 
   try {
-    await runTransaction(db, async transaction => {
+    return await runTransaction(db, async transaction => {
       const userSnap = await transaction.get(userRef);
       if (!userSnap.exists()) {
         throw new Error('USER_NOT_FOUND');
@@ -988,30 +1004,25 @@ export async function atomicSpinBalanceUpdate(
         throw new Error('USER_BLOCKED');
       }
       const currBal = Number(data.balance || 0);
-      if (!Number.isFinite(currBal) || currBal < 0) {
-        throw new Error('INVALID_BALANCE');
-      }
-      if (isPurchase && currBal < entryCost) {
+      const currSpins = Math.max(0, Math.floor(Number(data.availableSpins || 0)));
+      if (!Number.isFinite(currBal) || currBal < totalCost) {
         throw new Error('অপর্যাপ্ত ব্যালেন্স! স্পিন কিনতে পর্যাপ্ত টাকা নেই।');
       }
-      const nextBal = isPurchase
-        ? Number((currBal - entryCost).toFixed(2))
-        : Number((currBal + prizeWon).toFixed(2));
+      const nextBal = Number((currBal - totalCost).toFixed(2));
+      const nextSpins = currSpins + qty;
 
       transaction.update(userRef, {
         balance: nextBal,
+        availableSpins: nextSpins,
+        lastSpinTxId: txId,
         updatedAt: serverTimestamp()
       });
       transaction.set(txRef, {
         id: txId,
         userId: safeUid,
         type: 'spin_game',
-        title: truncateStr(
-          isPrizeWin ? `স্পিন & উইন পুরস্কার জয় (+৳${prizeWon})` : `স্পিন প্যাক ক্রয় (-৳${entryCost})`,
-          240,
-          'স্পিন গেম'
-        ),
-        amount: isPrizeWin ? prizeWon : entryCost,
+        title: truncateStr(`স্পিন প্যাক ক্রয় (${qty}টি = -৳${totalCost})`, 240, 'স্পিন প্যাক ক্রয়'),
+        amount: totalCost,
         date: truncateStr(
           'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
           80,
@@ -1021,6 +1032,143 @@ export async function atomicSpinBalanceUpdate(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
+
+      return { availableSpins: nextSpins, totalCost };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function commitSpinTicketAtomic(
+  uid: string
+): Promise<{ winIndex: number; expectedPrize: number; remainingSpins: number; pendingSpinAtMs: number }> {
+  const fbUser = auth.currentUser;
+  if (!fbUser) {
+    throw new Error('স্পিন খেলতে আগে লগইন করুন!');
+  }
+  const safeUid = sanitizeId(fbUser.uid);
+  if (sanitizeId(uid) !== safeUid) {
+    throw new Error('অননুমোদিত অ্যাকাউন্ট অনুরোধ!');
+  }
+
+  const userRef = doc(db, 'users', safeUid);
+  const path = `users/${safeUid}`;
+
+  try {
+    const remainingSpins = await runTransaction(db, async transaction => {
+      const userSnap = await transaction.get(userRef);
+      if (!userSnap.exists()) {
+        throw new Error('USER_NOT_FOUND');
+      }
+      const data = userSnap.data();
+      if (data.isBlocked) {
+        throw new Error('USER_BLOCKED');
+      }
+      if (data.spinState === 'pending') {
+        throw new Error('SPIN_ALREADY_PENDING');
+      }
+      const currSpins = Math.max(0, Math.floor(Number(data.availableSpins || 0)));
+      if (currSpins < 1) {
+        throw new Error('কোনো অবশিষ্ট স্পিন নেই! আগে স্পিন ক্রয় করুন।');
+      }
+
+      const nextSpins = currSpins - 1;
+      transaction.update(userRef, {
+        availableSpins: nextSpins,
+        spinState: 'pending',
+        pendingSpinAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      return nextSpins;
+    });
+
+    // Fetch server-committed timestamp so wheel lands on the exact server-derived prize
+    let freshSnap;
+    try {
+      freshSnap = await getDocFromServer(userRef);
+    } catch {
+      freshSnap = await getDoc(userRef);
+    }
+    const tsObj = freshSnap.data()?.pendingSpinAt as { toMillis?: () => number } | undefined;
+    const pendingSpinAtMs = typeof tsObj?.toMillis === 'function' ? tsObj.toMillis() : Date.now();
+    const { winIndex, prizeWon } = deriveSpinResultFromTimestampMs(pendingSpinAtMs);
+
+    return {
+      winIndex,
+      expectedPrize: prizeWon,
+      remainingSpins,
+      pendingSpinAtMs
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function settlePendingSpinAtomic(
+  uid: string
+): Promise<{ prizeWon: number; nextBalance: number }> {
+  const fbUser = auth.currentUser;
+  if (!fbUser) {
+    throw new Error('স্পিন পুরস্কার সংগ্রহ করতে আগে লগইন করুন!');
+  }
+  const safeUid = sanitizeId(fbUser.uid);
+  if (sanitizeId(uid) !== safeUid) {
+    throw new Error('অননুমোদিত অ্যাকাউন্ট অনুরোধ!');
+  }
+
+  const userRef = doc(db, 'users', safeUid);
+  const txId = sanitizeId(
+    'TX-SPIN-WIN-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(100 + Math.random() * 900)
+  );
+  const txRef = doc(db, 'transactions', txId);
+  const path = `users/${safeUid}`;
+
+  try {
+    return await runTransaction(db, async transaction => {
+      const userSnap = await transaction.get(userRef);
+      if (!userSnap.exists()) {
+        throw new Error('USER_NOT_FOUND');
+      }
+      const data = userSnap.data();
+      if (data.isBlocked) {
+        throw new Error('USER_BLOCKED');
+      }
+      if (data.spinState !== 'pending' || typeof data.pendingSpinAt?.toMillis !== 'function') {
+        throw new Error('কোনো পেন্ডিং স্পিন টিকিট পাওয়া যায়নি!');
+      }
+
+      const ms = data.pendingSpinAt.toMillis() as number;
+      const { prizeWon } = deriveSpinResultFromTimestampMs(ms);
+      const currBal = Number(data.balance || 0);
+      if (!Number.isFinite(currBal) || currBal < 0) {
+        throw new Error('INVALID_BALANCE');
+      }
+      const nextBalance = Number((currBal + prizeWon).toFixed(2));
+
+      transaction.update(userRef, {
+        spinState: 'idle',
+        balance: nextBalance,
+        lastSpinTxId: txId,
+        updatedAt: serverTimestamp()
+      });
+      transaction.set(txRef, {
+        id: txId,
+        userId: safeUid,
+        type: 'spin_game',
+        title: truncateStr(`স্পিন & উইন পুরস্কার জয় (+৳${prizeWon})`, 240, 'স্পিন পুরস্কার'),
+        amount: prizeWon,
+        date: truncateStr(
+          'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
+          80,
+          'আজ'
+        ),
+        status: 'completed',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+
+      return { prizeWon, nextBalance };
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -1492,6 +1640,7 @@ export async function submitAtomicWithdrawal(
       const nextBal = Number((currBal - numAmount).toFixed(2));
       transaction.update(userRef, {
         balance: nextBal,
+        lastWithdrawalId: wId,
         updatedAt: serverTimestamp()
       });
 
@@ -1519,6 +1668,7 @@ export async function submitAtomicWithdrawal(
         amount: numAmount,
         date: truncateStr(tx.date, 80, 'আজ'),
         status: 'pending',
+        refId: wId,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       };
@@ -2018,31 +2168,87 @@ export async function adminReplyFirestoreFeedback(
   }
 }
 
-export async function createFirestoreTransaction(
+export async function createFirestoreUserJobWithTx(
+  job: MicroJob,
   tx: Transaction,
-  userId: string
+  authorId: string
 ): Promise<void> {
-  const id = sanitizeId(tx.id);
-  const path = `transactions/${id}`;
-  const payload: Record<string, unknown> = {
-    id,
-    userId: sanitizeId(userId),
-    type: tx.type,
-    title: truncateStr(tx.title, 240, 'লেনদেন'),
-    amount: Math.max(0, Number(tx.amount)),
-    date: truncateStr(tx.date, 80, 'আজ'),
-    status: tx.status,
+  const fbUser = auth.currentUser;
+  if (!fbUser) {
+    throw new Error('মাইক্রো-জব পোস্ট করতে আগে লগইন করুন!');
+  }
+  const authUid = sanitizeId(fbUser.uid);
+  if (sanitizeId(authorId) !== authUid) {
+    throw new Error('অননুমোদিত জব সাবমিশন!');
+  }
+
+  const jobId = sanitizeId(job.id);
+  const txId = sanitizeId(tx.id);
+  const userRef = doc(db, 'users', authUid);
+  const jobRef = doc(db, 'jobs', jobId);
+  const txRef = doc(db, 'transactions', txId);
+
+  const rewardVal = assertFinitePositive(job.reward, 1, 100000, 'টাস্ক রিওয়ার্ড');
+  const slotsVal = Math.floor(assertFinitePositive(job.totalSlots, 1, 1000000, 'মোট স্লট'));
+  const safeInstructions = (job.instructions || [])
+    .map(i => truncateStr(i, 300))
+    .filter(Boolean)
+    .slice(0, 10);
+
+  const jobPayload: Record<string, unknown> = {
+    id: jobId,
+    title: truncateStr(job.title, 240, 'মাইক্রো জব'),
+    category: truncateStr(job.category, 64, 'Custom'),
+    platform: truncateStr(job.platform, 64, 'Custom'),
+    reward: Number(rewardVal.toFixed(2)),
+    estimatedTime: truncateStr(job.estimatedTime, 64, '২ মিনিট'),
+    completedSlots: 0,
+    totalSlots: slotsVal,
+    instructions: safeInstructions.length > 0 ? safeInstructions : ['নির্দেশনা অনুসরণ করুন'],
+    proofPlaceholder: truncateStr(job.proofPlaceholder, 240, 'প্রুফ জমা দিন'),
+    targetUrl: truncateStr(job.targetUrl, 500, 'https://youtube.com'),
+    status: 'pending_admin_approval',
+    authorId: authUid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   };
-  if (tx.method) payload.method = truncateStr(tx.method, 32);
-  if (tx.account) payload.account = truncateStr(tx.account, 32);
-  if (tx.trxId) payload.trxId = truncateStr(tx.trxId, 64);
+
+  if (job.titleEn) jobPayload.titleEn = truncateStr(job.titleEn, 240);
+  if (typeof job.isUserGenerated === 'boolean') jobPayload.isUserGenerated = job.isUserGenerated;
+  if (job.postedBy) jobPayload.postedBy = truncateStr(job.postedBy, 100);
+  if (job.senderPhone) jobPayload.senderPhone = truncateStr(job.senderPhone, 20);
+  if (job.paymentTrxId) jobPayload.paymentTrxId = truncateStr(job.paymentTrxId, 64);
+  if (typeof job.totalBudget === 'number' && Number.isFinite(job.totalBudget)) {
+    jobPayload.totalBudget = Math.max(0, Number(job.totalBudget.toFixed(2)));
+  }
+
+  const txPayload: Record<string, unknown> = {
+    id: txId,
+    userId: authUid,
+    type: 'job_posting',
+    title: truncateStr(tx.title, 240, 'কাজ পোস্ট ফি'),
+    amount: Math.max(0, Number(tx.amount)),
+    date: truncateStr(tx.date, 80, 'আজ'),
+    status: 'pending',
+    refId: jobId,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  };
+  if (tx.method) txPayload.method = truncateStr(tx.method, 32);
+  if (tx.account) txPayload.account = truncateStr(tx.account, 32);
+  if (tx.trxId) txPayload.trxId = truncateStr(tx.trxId, 64);
 
   try {
-    await setDoc(doc(db, 'transactions', id), payload);
+    await runTransaction(db, async transaction => {
+      const userSnap = await transaction.get(userRef);
+      if (!userSnap.exists() || userSnap.data().isBlocked) {
+        throw new Error('স্থগিত অ্যাকাউন্ট থেকে জব পোস্ট করা যাবে না।');
+      }
+      transaction.set(jobRef, jobPayload);
+      transaction.set(txRef, txPayload);
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, OperationType.CREATE, `jobs/${jobId}`);
   }
 }
 
@@ -2456,6 +2662,7 @@ export async function redeemFirestoreGiftCode(
           'আজ'
         ),
         status: 'completed',
+        refId: cleanCode,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });

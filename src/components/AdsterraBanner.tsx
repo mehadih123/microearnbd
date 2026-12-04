@@ -36,7 +36,53 @@ class AdRenderErrorBoundary extends Component<
   }
 }
 
-function buildSandboxedAdDocument(rawCode: string, frameId: string): string {
+function normalizeAdSnippet(
+  rawCode: string,
+  slotWidth: number,
+  slotHeight: number
+): string {
+  const trimmed = rawCode.trim();
+  if (!trimmed) return '';
+
+  // Case 1: Admin pasted a plain 32-char Adsterra hex key (e.g. "a1b2c3...")
+  if (/^[a-fA-F0-9]{32}$/.test(trimmed)) {
+    return `<script type="text/javascript">
+  atOptions = {
+    'key' : ${JSON.stringify(trimmed)},
+    'format' : 'iframe',
+    'height' : ${slotHeight},
+    'width' : ${slotWidth},
+    'params' : {}
+  };
+</script>
+<script type="text/javascript" src="https://www.highperformanceformat.com/${trimmed}/invoke.js"></script>`;
+  }
+
+  // Case 2: Admin pasted a direct script URL (https://... or //...)
+  if (/^(https?:)?\/\/[^\s<>"]+$/i.test(trimmed)) {
+    const safeUrl = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+    return `<script type="text/javascript" src="${safeUrl.replace(/"/g, '&quot;')}"></script>`;
+  }
+
+  // Case 3: Admin pasted raw JS (e.g. atOptions = {...}) without <script> wrapper
+  if (!/<[a-z][\s\S]*>/i.test(trimmed) && /\batOptions\b|document\.write/i.test(trimmed)) {
+    return `<script type="text/javascript">\n${trimmed}\n</script>`;
+  }
+
+  // Case 4: Standard HTML/script snippet — normalize protocol-relative // URLs to https://
+  return trimmed.replace(
+    /(<script\b[^>]*\bsrc\s*=\s*["'])\/\/([^"']+["'])/gi,
+    '$1https://$2'
+  );
+}
+
+function buildSandboxedAdDocument(
+  rawCode: string,
+  frameId: string,
+  slotWidth: number,
+  slotHeight: number
+): string {
+  const normalizedCode = normalizeAdSnippet(rawCode, slotWidth, slotHeight);
   return `<!doctype html>
 <html>
   <head>
@@ -70,48 +116,65 @@ function buildSandboxedAdDocument(rawCode: string, frameId: string): string {
       }
     </style>
     <script>
+      window.__adScriptFailed = false;
       window.onerror = function() { return true; };
+      window.addEventListener('error', function(e) {
+        if (e && e.target && e.target.tagName === 'SCRIPT') {
+          window.__adScriptFailed = true;
+        }
+      }, true);
       window.addEventListener('unhandledrejection', function(e) { e.preventDefault(); });
     </script>
   </head>
   <body>
-    <div id="ad-root">${rawCode}</div>
+    <div id="ad-root">${normalizedCode}</div>
     <script id="microearn-ad-probe">
       (function () {
         var FRAME_ID = ${JSON.stringify(frameId)};
 
-        function isVisibleNode(node) {
+        function isVisibleNode(node, minW, minH) {
           if (!node || typeof node.getBoundingClientRect !== 'function') return false;
           var style = window.getComputedStyle ? window.getComputedStyle(node) : null;
           if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) {
             return false;
           }
           var rect = node.getBoundingClientRect();
-          return rect.width >= 16 && rect.height >= 16;
+          return rect.width >= minW && rect.height >= minH;
         }
 
         function detectAdContent() {
-          var body = document.body;
-          if (!body) return false;
+          var root = document.getElementById('ad-root');
+          if (!root) return false;
 
-          var mediaNodes = body.querySelectorAll('iframe, img, svg, canvas, video, object, embed');
-          for (var i = 0; i < mediaNodes.length; i++) {
-            var node = mediaNodes[i];
-            if (node.tagName === 'IMG') {
-              if ((node.complete && node.naturalWidth > 0) || isVisibleNode(node)) {
-                return true;
-              }
-            } else if (isVisibleNode(node)) {
+          var imgs = root.querySelectorAll('img');
+          for (var i = 0; i < imgs.length; i++) {
+            var img = imgs[i];
+            if (img.complete && img.naturalWidth >= 32 && img.naturalHeight >= 24) {
               return true;
             }
           }
 
-          var containers = body.querySelectorAll('a, ins, div, span');
+          var frames = root.querySelectorAll('iframe');
+          for (var f = 0; f < frames.length; f++) {
+            var fr = frames[f];
+            if (!window.__adScriptFailed && isVisibleNode(fr, 32, 24)) {
+              return true;
+            }
+          }
+
+          var richMedia = root.querySelectorAll('svg, canvas, video, object, embed');
+          for (var m = 0; m < richMedia.length; m++) {
+            if (isVisibleNode(richMedia[m], 32, 24)) {
+              return true;
+            }
+          }
+
+          var containers = root.querySelectorAll('a, ins, div, span');
           for (var j = 0; j < containers.length; j++) {
             var el = containers[j];
-            if (el.id === 'ad-root' || el.id === 'microearn-ad-probe') continue;
+            if (el.id === 'microearn-ad-probe') continue;
             var txt = (el.innerText || '').trim();
-            if (txt.length > 0 && isVisibleNode(el)) {
+            if (txt.length > 0 && isVisibleNode(el, 32, 20)) {
               return true;
             }
           }
@@ -120,18 +183,18 @@ function buildSandboxedAdDocument(rawCode: string, frameId: string): string {
         }
 
         function measureHeight() {
-          var body = document.body;
           var root = document.getElementById('ad-root');
+          var body = document.body;
           var candidates = [
             root ? root.scrollHeight : 0,
             root ? Math.ceil(root.getBoundingClientRect().height) : 0,
             body ? body.scrollHeight : 0
           ];
 
-          var framesAndImages = body ? body.querySelectorAll('iframe, img, ins, canvas') : [];
+          var framesAndImages = root ? root.querySelectorAll('iframe, img, ins, canvas') : [];
           for (var i = 0; i < framesAndImages.length; i++) {
             var rect = framesAndImages[i].getBoundingClientRect();
-            if (rect.height > 0) {
+            if (rect.height >= 24) {
               candidates.push(Math.ceil(rect.height));
             }
           }
@@ -152,6 +215,7 @@ function buildSandboxedAdDocument(rawCode: string, frameId: string): string {
                 type: 'MICROEARN_AD_STATUS',
                 id: FRAME_ID,
                 hasContent: hasContent,
+                failed: Boolean(window.__adScriptFailed && !hasContent),
                 height: h
               },
               '*'
@@ -160,16 +224,21 @@ function buildSandboxedAdDocument(rawCode: string, frameId: string): string {
         }
 
         window.addEventListener('load', postState);
+        window.addEventListener('error', function(e) {
+          if (e && e.target && e.target.tagName === 'SCRIPT') {
+            setTimeout(postState, 150);
+          }
+        }, true);
         window.addEventListener('message', function (e) {
           if (e && e.data && e.data.type === 'MICROEARN_AD_PING' && e.data.id === FRAME_ID) {
             postState();
           }
         });
-        setTimeout(postState, 250);
-        setTimeout(postState, 800);
-        setTimeout(postState, 1600);
-        setTimeout(postState, 3000);
-        setTimeout(postState, 5000);
+        setTimeout(postState, 200);
+        setTimeout(postState, 700);
+        setTimeout(postState, 1500);
+        setTimeout(postState, 2800);
+        setTimeout(postState, 4600);
 
         if (typeof MutationObserver !== 'undefined' && document.body) {
           try {
@@ -197,18 +266,29 @@ type AdRenderPhase = 'loading' | 'loaded' | 'collapsing' | 'hidden';
 interface BannerUnitConfig {
   key: string;
   code: string;
+  initialWidth: number;
+  initialHeight: number;
   maxHeight: number;
   containerClass: string;
 }
 
+const AD_IFRAME_SANDBOX =
+  'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation';
+
 const AdsterraBannerUnit: React.FC<{
+  unitKey: string;
   code: string;
   isBn: boolean;
+  initialWidth: number;
+  initialHeight: number;
   maxHeight?: number;
   containerClass?: string;
 }> = ({
+  unitKey,
   code,
   isBn,
+  initialWidth,
+  initialHeight,
   maxHeight = 680,
   containerClass = 'max-w-[360px] sm:max-w-full'
 }) => {
@@ -216,32 +296,43 @@ const AdsterraBannerUnit: React.FC<{
   const shouldRender = trimmedCode.length > 0;
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const [frameHeight, setFrameHeight] = useState<number>(64);
+  const [frameHeight, setFrameHeight] = useState<number>(initialHeight);
   const [phase, setPhase] = useState<AdRenderPhase>(shouldRender ? 'loading' : 'hidden');
   const hasContentRef = useRef<boolean>(false);
-  const frameIdRef = useRef<string>('ad-slot-' + Math.random().toString(36).slice(2, 10));
 
   const codeSignature = useMemo(() => {
     let hash = 0;
     for (let i = 0; i < trimmedCode.length; i++) {
       hash = (hash * 31 + trimmedCode.charCodeAt(i)) | 0;
     }
-    return `${trimmedCode.length}_${hash}`;
-  }, [trimmedCode]);
+    return `${unitKey}_${trimmedCode.length}_${hash}`;
+  }, [unitKey, trimmedCode]);
+
+  const frameId = `ad-slot-${codeSignature}`;
 
   const srcDoc = useMemo(() => {
     if (!shouldRender) return '';
-    return buildSandboxedAdDocument(trimmedCode, frameIdRef.current);
-  }, [shouldRender, trimmedCode]);
+    return buildSandboxedAdDocument(trimmedCode, frameId, initialWidth, initialHeight);
+  }, [shouldRender, trimmedCode, frameId, initialWidth, initialHeight]);
 
   useEffect(() => {
     hasContentRef.current = false;
-    setFrameHeight(64);
+    setFrameHeight(initialHeight);
     setPhase(shouldRender ? 'loading' : 'hidden');
-  }, [codeSignature, shouldRender]);
+  }, [codeSignature, shouldRender, initialHeight]);
 
   useEffect(() => {
     if (!shouldRender) return;
+
+    let unmountTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const collapseGracefully = () => {
+      if (hasContentRef.current) return;
+      setPhase('collapsing');
+      unmountTimer = setTimeout(() => {
+        setPhase('hidden');
+      }, 280);
+    };
 
     const handleMessage = (event: MessageEvent) => {
       try {
@@ -256,22 +347,25 @@ const AdsterraBannerUnit: React.FC<{
           type?: string;
           id?: string;
           hasContent?: boolean;
+          failed?: boolean;
           height?: number;
         } | null;
 
-        if (payload && payload.type === 'MICROEARN_AD_STATUS' && payload.id === frameIdRef.current) {
+        if (payload && payload.type === 'MICROEARN_AD_STATUS' && payload.id === frameId) {
           if (payload.hasContent) {
             hasContentRef.current = true;
+            if (unmountTimer) clearTimeout(unmountTimer);
             setPhase('loaded');
-          }
-          if (
-            payload.hasContent &&
-            typeof payload.height === 'number' &&
-            Number.isFinite(payload.height) &&
-            payload.height > 0
-          ) {
-            const clamped = Math.min(maxHeight, Math.max(50, Math.ceil(payload.height)));
-            setFrameHeight(clamped);
+            if (
+              typeof payload.height === 'number' &&
+              Number.isFinite(payload.height) &&
+              payload.height > 0
+            ) {
+              const clamped = Math.min(maxHeight, Math.max(50, Math.ceil(payload.height)));
+              setFrameHeight(clamped);
+            }
+          } else if (payload.failed) {
+            collapseGracefully();
           }
         }
       } catch {
@@ -281,29 +375,21 @@ const AdsterraBannerUnit: React.FC<{
 
     window.addEventListener('message', handleMessage);
 
-    // Ping opaque sandbox frame before 6s collapse threshold
+    // Ping opaque sandbox frame before 5.5s collapse threshold
     const pingTimer = setTimeout(() => {
       if (hasContentRef.current) return;
       try {
         iframeRef.current?.contentWindow?.postMessage(
-          { type: 'MICROEARN_AD_PING', id: frameIdRef.current },
+          { type: 'MICROEARN_AD_PING', id: frameId },
           '*'
         );
       } catch {
         // Ignore cross-frame post errors
       }
-    }, 5200);
+    }, 4800);
 
-    // 6-second fallback: collapse smoothly if ad-blocker or zero-fill prevented visible ad content
-    let unmountTimer: ReturnType<typeof setTimeout> | undefined;
-    const fallbackTimer = setTimeout(() => {
-      if (hasContentRef.current) return;
-
-      setPhase('collapsing');
-      unmountTimer = setTimeout(() => {
-        setPhase('hidden');
-      }, 320);
-    }, 6000);
+    // 5.5-second fallback: collapse smoothly if ad-blocker or zero-fill prevented visible ad content
+    const fallbackTimer = setTimeout(collapseGracefully, 5500);
 
     return () => {
       window.removeEventListener('message', handleMessage);
@@ -311,28 +397,24 @@ const AdsterraBannerUnit: React.FC<{
       clearTimeout(fallbackTimer);
       if (unmountTimer) clearTimeout(unmountTimer);
     };
-  }, [shouldRender, codeSignature, maxHeight]);
+  }, [shouldRender, codeSignature, frameId, maxHeight]);
 
   if (!shouldRender || phase === 'hidden') {
     return null;
   }
 
-  const isCollapsing = phase === 'collapsing';
   const isLoaded = phase === 'loaded';
+  const isCollapsed = phase === 'loading' || phase === 'collapsing';
 
   return (
     <div
-      aria-hidden={isCollapsing}
+      aria-hidden={!isLoaded}
       className={`w-full flex justify-center transition-all duration-300 ease-out overflow-hidden ${
-        isCollapsing ? 'max-h-0 opacity-0 pointer-events-none' : 'max-h-[760px] opacity-100'
+        isCollapsed ? 'max-h-0 opacity-0 pointer-events-none !m-0' : 'max-h-[760px] opacity-100'
       }`}
     >
       <div
-        className={`w-full ${containerClass} rounded-2xl border transition-colors duration-300 ${
-          isLoaded
-            ? 'border-slate-200/80 dark:border-slate-800/70 bg-white/70 dark:bg-slate-900/30 p-2.5 sm:p-3 shadow-xs'
-            : 'border-slate-200/50 dark:border-slate-800/40 bg-transparent p-2 sm:p-2.5'
-        }`}
+        className={`w-full ${containerClass} rounded-2xl border border-slate-200/80 dark:border-slate-800/70 bg-white/80 dark:bg-slate-900/40 p-2.5 sm:p-3 shadow-xs transition-colors duration-300`}
       >
         <div className="flex items-center justify-center pb-1.5 mb-1.5">
           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100/80 dark:bg-slate-800/50 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -345,10 +427,14 @@ const AdsterraBannerUnit: React.FC<{
             ref={iframeRef}
             title="Sponsored Advertisement"
             srcDoc={srcDoc}
-            sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-            referrerPolicy="no-referrer"
+            sandbox={AD_IFRAME_SANDBOX}
+            referrerPolicy="strict-origin-when-cross-origin"
             scrolling="no"
-            style={{ height: `${frameHeight}px`, backgroundColor: 'transparent' }}
+            style={{
+              height: `${frameHeight}px`,
+              maxWidth: `${Math.max(initialWidth, 320)}px`,
+              backgroundColor: 'transparent'
+            }}
             className="w-full max-w-full border-0 bg-transparent overflow-hidden block transition-[height] duration-300 ease-out"
           />
         </div>
@@ -377,6 +463,8 @@ const AdsterraBannerInner: React.FC<AdsterraBannerProps> = ({
     activeUnits.push({
       key: 'banner300x250',
       code: banner300x250Code,
+      initialWidth: 300,
+      initialHeight: 250,
       maxHeight: 420,
       containerClass: 'max-w-[360px] sm:max-w-full'
     });
@@ -385,6 +473,8 @@ const AdsterraBannerInner: React.FC<AdsterraBannerProps> = ({
     activeUnits.push({
       key: 'banner468x60',
       code: (adsConfig.banner468x60Code || '').trim(),
+      initialWidth: 468,
+      initialHeight: 60,
       maxHeight: 160,
       containerClass: 'max-w-[520px] sm:max-w-full'
     });
@@ -393,6 +483,8 @@ const AdsterraBannerInner: React.FC<AdsterraBannerProps> = ({
     activeUnits.push({
       key: 'banner320x50',
       code: (adsConfig.banner320x50Code || '').trim(),
+      initialWidth: 320,
+      initialHeight: 50,
       maxHeight: 140,
       containerClass: 'max-w-[360px] sm:max-w-full'
     });
@@ -401,6 +493,8 @@ const AdsterraBannerInner: React.FC<AdsterraBannerProps> = ({
     activeUnits.push({
       key: 'banner728x90',
       code: (adsConfig.banner728x90Code || '').trim(),
+      initialWidth: 728,
+      initialHeight: 90,
       maxHeight: 180,
       containerClass: 'max-w-full'
     });
@@ -409,6 +503,8 @@ const AdsterraBannerInner: React.FC<AdsterraBannerProps> = ({
     activeUnits.push({
       key: 'banner160x300',
       code: (adsConfig.banner160x300Code || '').trim(),
+      initialWidth: 160,
+      initialHeight: 300,
       maxHeight: 380,
       containerClass: 'max-w-[260px]'
     });
@@ -417,6 +513,8 @@ const AdsterraBannerInner: React.FC<AdsterraBannerProps> = ({
     activeUnits.push({
       key: 'banner160x600',
       code: (adsConfig.banner160x600Code || '').trim(),
+      initialWidth: 160,
+      initialHeight: 600,
       maxHeight: 680,
       containerClass: 'max-w-[260px]'
     });
@@ -425,6 +523,8 @@ const AdsterraBannerInner: React.FC<AdsterraBannerProps> = ({
     activeUnits.push({
       key: 'nativeBanner',
       code: (adsConfig.nativeBannerCode || '').trim(),
+      initialWidth: 468,
+      initialHeight: 220,
       maxHeight: 680,
       containerClass: 'max-w-full'
     });
@@ -439,8 +539,11 @@ const AdsterraBannerInner: React.FC<AdsterraBannerProps> = ({
       {activeUnits.map(unit => (
         <AdsterraBannerUnit
           key={unit.key}
+          unitKey={unit.key}
           code={unit.code}
           isBn={isBn}
+          initialWidth={unit.initialWidth}
+          initialHeight={unit.initialHeight}
           maxHeight={unit.maxHeight}
           containerClass={unit.containerClass}
         />
@@ -535,6 +638,7 @@ export interface ResolvedTaskAdUnit {
   slotKey: TaskAdSlotKey;
   code: string;
   modalWidthClass: string;
+  initialWidth: number;
   initialHeight: number;
   maxHeight: number;
 }
@@ -552,6 +656,7 @@ function getSlotCandidate(
             slotKey,
             code,
             modalWidthClass: 'max-w-[390px]',
+            initialWidth: 300,
             initialHeight: 250,
             maxHeight: 360
           }
@@ -564,6 +669,7 @@ function getSlotCandidate(
             slotKey,
             code,
             modalWidthClass: 'max-w-[520px]',
+            initialWidth: 468,
             initialHeight: 80,
             maxHeight: 160
           }
@@ -576,6 +682,7 @@ function getSlotCandidate(
             slotKey,
             code,
             modalWidthClass: 'max-w-[380px]',
+            initialWidth: 320,
             initialHeight: 70,
             maxHeight: 140
           }
@@ -588,6 +695,7 @@ function getSlotCandidate(
             slotKey,
             code,
             modalWidthClass: 'max-w-[780px]',
+            initialWidth: 728,
             initialHeight: 110,
             maxHeight: 180
           }
@@ -600,6 +708,7 @@ function getSlotCandidate(
             slotKey,
             code,
             modalWidthClass: 'max-w-[340px]',
+            initialWidth: 160,
             initialHeight: 300,
             maxHeight: 380
           }
@@ -612,6 +721,7 @@ function getSlotCandidate(
             slotKey,
             code,
             modalWidthClass: 'max-w-[340px]',
+            initialWidth: 160,
             initialHeight: 420,
             maxHeight: 640
           }
@@ -624,6 +734,7 @@ function getSlotCandidate(
             slotKey,
             code,
             modalWidthClass: 'max-w-[440px]',
+            initialWidth: 400,
             initialHeight: 240,
             maxHeight: 520
           }
@@ -656,7 +767,6 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const hasContentRef = useRef<boolean>(false);
-  const frameIdRef = useRef<string>('task-ad-' + Math.random().toString(36).slice(2, 10));
   const [openInstance, setOpenInstance] = useState<number>(0);
   const [phase, setPhase] = useState<AdRenderPhase>('loading');
   const [frameHeight, setFrameHeight] = useState<number>(unit?.initialHeight ?? 250);
@@ -665,7 +775,6 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
   useEffect(() => {
     if (!isOpen || !unit) return;
     hasContentRef.current = false;
-    frameIdRef.current = 'task-ad-' + Math.random().toString(36).slice(2, 10);
     setOpenInstance(n => n + 1);
     setPhase('loading');
     setFrameHeight(unit.initialHeight);
@@ -681,13 +790,31 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
     return () => clearTimeout(timer);
   }, [isOpen, unit, secondsLeft]);
 
+  const frameId = unit ? `task-ad-${unit.slotKey}-${openInstance}` : 'task-ad-none';
+
   const srcDoc = useMemo(() => {
     if (!isOpen || !unit) return '';
-    return buildSandboxedAdDocument(unit.code, frameIdRef.current);
-  }, [isOpen, unit, openInstance]);
+    return buildSandboxedAdDocument(
+      unit.code,
+      frameId,
+      unit.initialWidth,
+      unit.initialHeight
+    );
+  }, [isOpen, unit, frameId]);
 
   useEffect(() => {
     if (!isOpen || !unit) return;
+
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const collapseAndClose = () => {
+      if (hasContentRef.current) return;
+      setPhase('collapsing');
+      closeTimer = setTimeout(() => {
+        setPhase('hidden');
+        onClose();
+      }, 240);
+    };
 
     const handleMessage = (event: MessageEvent) => {
       try {
@@ -702,21 +829,24 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
           type?: string;
           id?: string;
           hasContent?: boolean;
+          failed?: boolean;
           height?: number;
         } | null;
 
-        if (payload && payload.type === 'MICROEARN_AD_STATUS' && payload.id === frameIdRef.current) {
+        if (payload && payload.type === 'MICROEARN_AD_STATUS' && payload.id === frameId) {
           if (payload.hasContent) {
             hasContentRef.current = true;
+            if (closeTimer) clearTimeout(closeTimer);
             setPhase('loaded');
-          }
-          if (
-            payload.hasContent &&
-            typeof payload.height === 'number' &&
-            Number.isFinite(payload.height) &&
-            payload.height > 0
-          ) {
-            setFrameHeight(Math.min(unit.maxHeight, Math.max(50, Math.ceil(payload.height))));
+            if (
+              typeof payload.height === 'number' &&
+              Number.isFinite(payload.height) &&
+              payload.height > 0
+            ) {
+              setFrameHeight(Math.min(unit.maxHeight, Math.max(50, Math.ceil(payload.height))));
+            }
+          } else if (payload.failed) {
+            collapseAndClose();
           }
         }
       } catch {
@@ -726,30 +856,21 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
 
     window.addEventListener('message', handleMessage);
 
-    // Ping opaque sandbox frame before 6s auto-close threshold
+    // Ping opaque sandbox frame before 5.5s auto-close threshold
     const pingTimer = setTimeout(() => {
       if (hasContentRef.current) return;
       try {
         iframeRef.current?.contentWindow?.postMessage(
-          { type: 'MICROEARN_AD_PING', id: frameIdRef.current },
+          { type: 'MICROEARN_AD_PING', id: frameId },
           '*'
         );
       } catch {
         // Ignore cross-frame post errors
       }
-    }, 5200);
+    }, 4800);
 
-    // 6-second fallback: auto-hide & close smoothly if ad-blocker or zero-fill renders nothing
-    let closeTimer: ReturnType<typeof setTimeout> | undefined;
-    const fallbackTimer = setTimeout(() => {
-      if (hasContentRef.current) return;
-
-      setPhase('collapsing');
-      closeTimer = setTimeout(() => {
-        setPhase('hidden');
-        onClose();
-      }, 260);
-    }, 6000);
+    // 5.5-second fallback: auto-hide & close smoothly if ad-blocker or zero-fill renders nothing
+    const fallbackTimer = setTimeout(collapseAndClose, 5500);
 
     return () => {
       window.removeEventListener('message', handleMessage);
@@ -757,7 +878,7 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
       clearTimeout(fallbackTimer);
       if (closeTimer) clearTimeout(closeTimer);
     };
-  }, [isOpen, unit, openInstance, onClose]);
+  }, [isOpen, unit, frameId, onClose]);
 
   if (!isOpen || !unit || phase === 'hidden') {
     return null;
@@ -765,6 +886,7 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
 
   const canClose = secondsLeft === 0;
   const isCollapsing = phase === 'collapsing';
+  const isLoaded = phase === 'loaded';
 
   return (
     <div
@@ -803,16 +925,25 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
 
         {/* Centered Transparent Ad Frame */}
         <div className="p-4 sm:p-5 flex flex-col items-center justify-center bg-transparent">
+          {!isLoaded && (
+            <p className="text-xs font-medium text-slate-400 dark:text-slate-500 mb-2">
+              {isBn ? 'বিজ্ঞাপন লোড হচ্ছে...' : 'Loading sponsored content...'}
+            </p>
+          )}
           <div className="w-full min-w-[160px] flex items-center justify-center bg-transparent overflow-hidden rounded-2xl">
             <iframe
-              key={`${unit.slotKey}-${openInstance}`}
+              key={frameId}
               ref={iframeRef}
               title="Task Sponsored Advertisement"
               srcDoc={srcDoc}
-              sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-              referrerPolicy="no-referrer"
+              sandbox={AD_IFRAME_SANDBOX}
+              referrerPolicy="strict-origin-when-cross-origin"
               scrolling="no"
-              style={{ height: `${frameHeight}px`, backgroundColor: 'transparent' }}
+              style={{
+                height: `${isLoaded ? frameHeight : Math.min(frameHeight, 80)}px`,
+                maxWidth: `${Math.max(unit.initialWidth, 320)}px`,
+                backgroundColor: 'transparent'
+              }}
               className="w-full max-w-full border-0 bg-transparent overflow-hidden block transition-[height] duration-300 ease-out"
             />
           </div>

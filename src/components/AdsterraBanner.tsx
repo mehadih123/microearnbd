@@ -144,37 +144,38 @@ function buildSandboxedAdDocument(
 
         function detectAdContent() {
           var root = document.getElementById('ad-root');
-          if (!root) return false;
+          var scope = document.body || root;
+          if (!scope) return false;
 
-          var imgs = root.querySelectorAll('img');
+          var imgs = scope.querySelectorAll('img');
           for (var i = 0; i < imgs.length; i++) {
             var img = imgs[i];
-            if (img.complete && img.naturalWidth >= 32 && img.naturalHeight >= 24) {
+            if (img.complete && img.naturalWidth >= 24 && img.naturalHeight >= 20) {
               return true;
             }
           }
 
-          var frames = root.querySelectorAll('iframe');
+          var frames = scope.querySelectorAll('iframe');
           for (var f = 0; f < frames.length; f++) {
             var fr = frames[f];
-            if (!window.__adScriptFailed && isVisibleNode(fr, 32, 24)) {
+            if (!window.__adScriptFailed && isVisibleNode(fr, 24, 20)) {
               return true;
             }
           }
 
-          var richMedia = root.querySelectorAll('svg, canvas, video, object, embed');
+          var richMedia = scope.querySelectorAll('svg, canvas, video, object, embed');
           for (var m = 0; m < richMedia.length; m++) {
-            if (isVisibleNode(richMedia[m], 32, 24)) {
+            if (isVisibleNode(richMedia[m], 24, 20)) {
               return true;
             }
           }
 
-          var containers = root.querySelectorAll('a, ins, div, span');
+          var containers = scope.querySelectorAll('a, ins, div, span');
           for (var j = 0; j < containers.length; j++) {
             var el = containers[j];
-            if (el.id === 'microearn-ad-probe') continue;
+            if (el.id === 'ad-root' || el.id === 'microearn-ad-probe') continue;
             var txt = (el.innerText || '').trim();
-            if (txt.length > 0 && isVisibleNode(el, 32, 20)) {
+            if (txt.length > 0 && isVisibleNode(el, 24, 16)) {
               return true;
             }
           }
@@ -191,10 +192,10 @@ function buildSandboxedAdDocument(
             body ? body.scrollHeight : 0
           ];
 
-          var framesAndImages = root ? root.querySelectorAll('iframe, img, ins, canvas') : [];
+          var framesAndImages = body ? body.querySelectorAll('iframe, img, ins, canvas') : [];
           for (var i = 0; i < framesAndImages.length; i++) {
             var rect = framesAndImages[i].getBoundingClientRect();
-            if (rect.height >= 24) {
+            if (rect.height >= 20) {
               candidates.push(Math.ceil(rect.height));
             }
           }
@@ -224,6 +225,7 @@ function buildSandboxedAdDocument(
         }
 
         window.addEventListener('load', postState);
+        document.addEventListener('load', postState, true);
         window.addEventListener('error', function(e) {
           if (e && e.target && e.target.tagName === 'SCRIPT') {
             setTimeout(postState, 150);
@@ -237,8 +239,9 @@ function buildSandboxedAdDocument(
         setTimeout(postState, 200);
         setTimeout(postState, 700);
         setTimeout(postState, 1500);
-        setTimeout(postState, 2800);
-        setTimeout(postState, 4600);
+        setTimeout(postState, 3000);
+        setTimeout(postState, 5000);
+        setTimeout(postState, 7200);
 
         if (typeof MutationObserver !== 'undefined' && document.body) {
           try {
@@ -375,7 +378,7 @@ const AdsterraBannerUnit: React.FC<{
 
     window.addEventListener('message', handleMessage);
 
-    // Ping opaque sandbox frame before 5.5s collapse threshold
+    // Ping opaque sandbox frame before 8s collapse threshold
     const pingTimer = setTimeout(() => {
       if (hasContentRef.current) return;
       try {
@@ -386,10 +389,10 @@ const AdsterraBannerUnit: React.FC<{
       } catch {
         // Ignore cross-frame post errors
       }
-    }, 4800);
+    }, 7300);
 
-    // 5.5-second fallback: collapse smoothly if ad-blocker or zero-fill prevented visible ad content
-    const fallbackTimer = setTimeout(collapseGracefully, 5500);
+    // 8-second fallback: collapse smoothly if ad-blocker or zero-fill prevented visible ad content
+    const fallbackTimer = setTimeout(collapseGracefully, 8000);
 
     return () => {
       window.removeEventListener('message', handleMessage);
@@ -404,23 +407,29 @@ const AdsterraBannerUnit: React.FC<{
   }
 
   const isLoaded = phase === 'loaded';
-  const isCollapsed = phase === 'loading' || phase === 'collapsing';
+  const isCollapsing = phase === 'collapsing';
 
   return (
     <div
-      aria-hidden={!isLoaded}
+      aria-hidden={isCollapsing}
       className={`w-full flex justify-center transition-all duration-300 ease-out overflow-hidden ${
-        isCollapsed ? 'max-h-0 opacity-0 pointer-events-none !m-0' : 'max-h-[760px] opacity-100'
+        isCollapsing ? 'max-h-0 opacity-0 pointer-events-none !m-0' : 'max-h-[760px] opacity-100'
       }`}
     >
       <div
-        className={`w-full ${containerClass} rounded-2xl border border-slate-200/80 dark:border-slate-800/70 bg-white/80 dark:bg-slate-900/40 p-2.5 sm:p-3 shadow-xs transition-colors duration-300`}
+        className={`w-full ${containerClass} rounded-2xl transition-colors duration-300 ${
+          isLoaded
+            ? 'border border-slate-200/80 dark:border-slate-800/70 bg-white/80 dark:bg-slate-900/40 p-2.5 sm:p-3 shadow-xs'
+            : 'border border-transparent bg-transparent p-1'
+        }`}
       >
-        <div className="flex items-center justify-center pb-1.5 mb-1.5">
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100/80 dark:bg-slate-800/50 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            {isBn ? 'Sponsored / বিজ্ঞাপন' : 'Sponsored / Advertisement'}
-          </span>
-        </div>
+        {isLoaded && (
+          <div className="flex items-center justify-center pb-1.5 mb-1.5">
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100/80 dark:bg-slate-800/50 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              {isBn ? 'Sponsored / বিজ্ঞাপন' : 'Sponsored / Advertisement'}
+            </span>
+          </div>
+        )}
         <div className="w-full min-w-[160px] flex justify-center items-center bg-transparent overflow-hidden rounded-xl">
           <iframe
             key={codeSignature}
@@ -940,7 +949,7 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
               referrerPolicy="strict-origin-when-cross-origin"
               scrolling="no"
               style={{
-                height: `${isLoaded ? frameHeight : Math.min(frameHeight, 80)}px`,
+                height: `${frameHeight}px`,
                 maxWidth: `${Math.max(unit.initialWidth, 320)}px`,
                 backgroundColor: 'transparent'
               }}

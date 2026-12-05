@@ -32,6 +32,7 @@ import { Language, AppTab, UserAccount, Transaction, AdsConfig } from '../types'
 import { sanitizeExternalHttpUrl } from '../firebase';
 import { GiftCodeModal } from './GiftCodeModal';
 import { TaskHistoryModal } from './TaskHistoryModal';
+import { AdsterraBanner } from './AdsterraBanner';
 
 interface HeroProps {
   coins: number;
@@ -449,6 +450,12 @@ export const Hero: React.FC<HeroProps> = ({
           </div>
         </div>
 
+        {/* Designated Banner Ad Slot: directly below welcome/action card & above Earning Tasks */}
+        {adsConfig?.adsEnabled && (
+          <aside aria-label="Advertisement" className="w-full empty:hidden">
+            <AdsterraBanner adsConfig={adsConfig} language={language} />
+          </aside>
+        )}
 
         {/* Dashboard Service & Task Cards Grid */}
         <div className="space-y-3.5">

@@ -450,10 +450,10 @@ export const Hero: React.FC<HeroProps> = ({
           </div>
         </div>
 
-        {/* Designated Banner Ad Slot: directly below welcome/action card & above Earning Tasks */}
+        {/* Designated Top Banner Ad Slot (320x50): directly below welcome/action card & above Earning Tasks */}
         {adsConfig?.adsEnabled && (
           <aside aria-label="Advertisement" className="w-full empty:hidden">
-            <AdsterraBanner adsConfig={adsConfig} language={language} />
+            <AdsterraBanner adsConfig={adsConfig} language={language} placement="top320x50" />
           </aside>
         )}
 

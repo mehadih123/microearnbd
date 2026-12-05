@@ -34,6 +34,7 @@ import { SpinWinModal } from './components/SpinWinModal';
 import { PolicyTrustModal, PolicyPageType } from './components/PolicyTrustModal';
 import { SupportChatbotWidget } from './components/SupportChatbotWidget';
 import {
+  AdsterraBanner,
   AdsterraGlobalScripts,
   TaskSubmissionAdModal,
   resolveTaskSubmissionAdUnit
@@ -1791,6 +1792,12 @@ export default function App() {
         )}
 
       </main>
+
+      {adsConfig.adsEnabled && (
+        <aside aria-label="Advertisement" className="w-full px-3.5 pb-4 empty:hidden">
+          <AdsterraBanner adsConfig={adsConfig} language={language} placement="bottom300x250" />
+        </aside>
+      )}
 
       {adsConfig.adsEnabled && <AdsterraGlobalScripts adsConfig={adsConfig} />}
 

@@ -1,10 +1,31 @@
 import React, { Component, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { AdsConfig, Language, TaskAdSlotKey } from '../types';
+import { DEFAULT_ADS_CONFIG, subscribeAdsConfig } from '../firebase';
+
+export type BannerPlacement = 'top320x50' | 'bottom300x250' | 'all';
 
 interface AdsterraBannerProps {
-  adsConfig: AdsConfig;
+  adsConfig?: AdsConfig;
   language?: Language;
+  placement?: BannerPlacement;
+}
+
+export function useLiveAdsConfig(providedConfig?: AdsConfig): AdsConfig {
+  const [liveConfig, setLiveConfig] = useState<AdsConfig>(providedConfig ?? DEFAULT_ADS_CONFIG);
+
+  useEffect(() => {
+    if (providedConfig) {
+      setLiveConfig(providedConfig);
+      return;
+    }
+    const unsub = subscribeAdsConfig(nextConfig => {
+      setLiveConfig(nextConfig);
+    });
+    return () => unsub();
+  }, [providedConfig]);
+
+  return providedConfig ?? liveConfig;
 }
 
 interface ErrorBoundaryState {
@@ -44,36 +65,58 @@ function normalizeAdSnippet(
   const trimmed = rawCode.trim();
   if (!trimmed) return '';
 
+  const unwrappedKey = trimmed.replace(/^["'`]|["'`]$/g, '').trim();
+
   // Case 1: Admin pasted a plain 32-char Adsterra hex key (e.g. "a1b2c3...")
-  if (/^[a-fA-F0-9]{32}$/.test(trimmed)) {
+  if (/^[a-fA-F0-9]{32}$/.test(unwrappedKey)) {
     return `<script type="text/javascript">
   atOptions = {
-    'key' : ${JSON.stringify(trimmed)},
+    'key' : ${JSON.stringify(unwrappedKey)},
     'format' : 'iframe',
     'height' : ${slotHeight},
     'width' : ${slotWidth},
     'params' : {}
   };
 </script>
-<script type="text/javascript" src="https://www.highperformanceformat.com/${trimmed}/invoke.js"></script>`;
+<script type="text/javascript" src="https://www.highperformanceformat.com/${unwrappedKey}/invoke.js"></script>`;
   }
 
   // Case 2: Admin pasted a direct script URL (https://... or //...)
   if (/^(https?:)?\/\/[^\s<>"]+$/i.test(trimmed)) {
-    const safeUrl = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+    const safeUrl = (trimmed.startsWith('//') ? `https:${trimmed}` : trimmed.replace(/^http:\/\//i, 'https://'));
+    const keyMatch = safeUrl.match(/\/([a-fA-F0-9]{32})\/invoke\.js(?:[?#]|$)/i);
+    if (keyMatch) {
+      return `<script type="text/javascript">
+  atOptions = {
+    'key' : ${JSON.stringify(keyMatch[1])},
+    'format' : 'iframe',
+    'height' : ${slotHeight},
+    'width' : ${slotWidth},
+    'params' : {}
+  };
+</script>
+<script type="text/javascript" src="${safeUrl.replace(/"/g, '&quot;')}"></script>`;
+    }
     return `<script type="text/javascript" src="${safeUrl.replace(/"/g, '&quot;')}"></script>`;
   }
 
   // Case 3: Admin pasted raw JS (e.g. atOptions = {...}) without <script> wrapper
   if (!/<[a-z][\s\S]*>/i.test(trimmed) && /\batOptions\b|document\.write/i.test(trimmed)) {
-    return `<script type="text/javascript">\n${trimmed}\n</script>`;
+    return `<script type="text/javascript">\n${trimmed.replace(/\b(?:const|let)\s+atOptions\b/g, 'window.atOptions')}\n</script>`;
   }
 
-  // Case 4: Standard HTML/script snippet — normalize protocol-relative // URLs to https://
-  return trimmed.replace(
-    /(<script\b[^>]*\bsrc\s*=\s*["'])\/\/([^"']+["'])/gi,
-    '$1https://$2'
-  );
+  // Case 4: Standard HTML/script snippet — normalize protocol-relative // and http:// script URLs to https://
+  let html = trimmed
+    .replace(/(<script\b[^>]*\bsrc\s*=\s*["'])\/\/([^"']+["'])/gi, '$1https://$2')
+    .replace(/(<script\b[^>]*\bsrc\s*=\s*["'])http:\/\/([^"']+["'])/gi, '$1https://$2')
+    .replace(/\b(?:const|let)\s+atOptions\b/g, 'window.atOptions');
+
+  // Adsterra invoke.js relies on synchronous document.write when paired with atOptions
+  if (/\batOptions\b/i.test(html) && !/\bcontainer-[a-f0-9]+\b/i.test(html)) {
+    html = html.replace(/(<script\b[^>]*?)\s+(?:async|defer)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, '$1');
+  }
+
+  return html;
 }
 
 function buildSandboxedAdDocument(
@@ -158,7 +201,7 @@ function buildSandboxedAdDocument(
           var frames = scope.querySelectorAll('iframe');
           for (var f = 0; f < frames.length; f++) {
             var fr = frames[f];
-            if (!window.__adScriptFailed && isVisibleNode(fr, 24, 20)) {
+            if (isVisibleNode(fr, 24, 20)) {
               return true;
             }
           }
@@ -175,7 +218,9 @@ function buildSandboxedAdDocument(
             var el = containers[j];
             if (el.id === 'ad-root' || el.id === 'microearn-ad-probe') continue;
             var txt = (el.innerText || '').trim();
-            if (txt.length > 0 && isVisibleNode(el, 24, 16)) {
+            var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+            var hasBgImg = cs && cs.backgroundImage && cs.backgroundImage !== 'none';
+            if ((txt.length > 0 || hasBgImg) && isVisibleNode(el, 24, 16)) {
               return true;
             }
           }
@@ -216,7 +261,6 @@ function buildSandboxedAdDocument(
                 type: 'MICROEARN_AD_STATUS',
                 id: FRAME_ID,
                 hasContent: hasContent,
-                failed: Boolean(window.__adScriptFailed && !hasContent),
                 height: h
               },
               '*'
@@ -226,21 +270,16 @@ function buildSandboxedAdDocument(
 
         window.addEventListener('load', postState);
         document.addEventListener('load', postState, true);
-        window.addEventListener('error', function(e) {
-          if (e && e.target && e.target.tagName === 'SCRIPT') {
-            setTimeout(postState, 150);
-          }
-        }, true);
         window.addEventListener('message', function (e) {
           if (e && e.data && e.data.type === 'MICROEARN_AD_PING' && e.data.id === FRAME_ID) {
             postState();
           }
         });
-        setTimeout(postState, 200);
-        setTimeout(postState, 700);
-        setTimeout(postState, 1500);
-        setTimeout(postState, 3000);
-        setTimeout(postState, 5000);
+        setTimeout(postState, 150);
+        setTimeout(postState, 500);
+        setTimeout(postState, 1200);
+        setTimeout(postState, 2500);
+        setTimeout(postState, 4500);
         setTimeout(postState, 7200);
 
         if (typeof MutationObserver !== 'undefined' && document.body) {
@@ -286,6 +325,7 @@ const AdsterraBannerUnit: React.FC<{
   initialHeight: number;
   maxHeight?: number;
   containerClass?: string;
+  configTimestamp?: number;
 }> = ({
   unitKey,
   code,
@@ -293,7 +333,8 @@ const AdsterraBannerUnit: React.FC<{
   initialWidth,
   initialHeight,
   maxHeight = 680,
-  containerClass = 'max-w-[360px] sm:max-w-full'
+  containerClass = 'max-w-[360px] sm:max-w-full',
+  configTimestamp
 }) => {
   const trimmedCode = code.trim();
   const shouldRender = trimmedCode.length > 0;
@@ -301,15 +342,17 @@ const AdsterraBannerUnit: React.FC<{
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [frameHeight, setFrameHeight] = useState<number>(initialHeight);
   const [phase, setPhase] = useState<AdRenderPhase>(shouldRender ? 'loading' : 'hidden');
+  const [retryCount, setRetryCount] = useState<number>(0);
   const hasContentRef = useRef<boolean>(false);
+  const lastConfigTsRef = useRef<number | undefined>(configTimestamp);
 
   const codeSignature = useMemo(() => {
     let hash = 0;
     for (let i = 0; i < trimmedCode.length; i++) {
       hash = (hash * 31 + trimmedCode.charCodeAt(i)) | 0;
     }
-    return `${unitKey}_${trimmedCode.length}_${hash}`;
-  }, [unitKey, trimmedCode]);
+    return `${unitKey}_${trimmedCode.length}_${hash}_${retryCount}`;
+  }, [unitKey, trimmedCode, retryCount]);
 
   const frameId = `ad-slot-${codeSignature}`;
 
@@ -323,6 +366,22 @@ const AdsterraBannerUnit: React.FC<{
     setFrameHeight(initialHeight);
     setPhase(shouldRender ? 'loading' : 'hidden');
   }, [codeSignature, shouldRender, initialHeight]);
+
+  useEffect(() => {
+    if (!shouldRender || typeof configTimestamp !== 'number') return;
+    const prevTs = lastConfigTsRef.current;
+    lastConfigTsRef.current = configTimestamp;
+    if (
+      typeof prevTs === 'number' &&
+      configTimestamp - prevTs > 1500 &&
+      phase === 'hidden'
+    ) {
+      hasContentRef.current = false;
+      setFrameHeight(initialHeight);
+      setPhase('loading');
+      setRetryCount(c => c + 1);
+    }
+  }, [configTimestamp, shouldRender, phase, initialHeight]);
 
   useEffect(() => {
     if (!shouldRender) return;
@@ -339,18 +398,13 @@ const AdsterraBannerUnit: React.FC<{
 
     const handleMessage = (event: MessageEvent) => {
       try {
-        if (
-          event.origin !== 'null' ||
-          !iframeRef.current ||
-          event.source !== iframeRef.current.contentWindow
-        ) {
+        if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) {
           return;
         }
         const payload = event.data as {
           type?: string;
           id?: string;
           hasContent?: boolean;
-          failed?: boolean;
           height?: number;
         } | null;
 
@@ -364,11 +418,9 @@ const AdsterraBannerUnit: React.FC<{
               Number.isFinite(payload.height) &&
               payload.height > 0
             ) {
-              const clamped = Math.min(maxHeight, Math.max(50, Math.ceil(payload.height)));
+              const clamped = Math.min(maxHeight, Math.max(initialHeight, Math.ceil(payload.height)));
               setFrameHeight(clamped);
             }
-          } else if (payload.failed) {
-            collapseGracefully();
           }
         }
       } catch {
@@ -391,8 +443,8 @@ const AdsterraBannerUnit: React.FC<{
       }
     }, 7300);
 
-    // 8-second fallback: collapse smoothly if ad-blocker or zero-fill prevented visible ad content
-    const fallbackTimer = setTimeout(collapseGracefully, 8000);
+    // 8.5-second fallback: collapse smoothly if ad-blocker or zero-fill prevented visible ad content
+    const fallbackTimer = setTimeout(collapseGracefully, 8500);
 
     return () => {
       window.removeEventListener('message', handleMessage);
@@ -400,7 +452,7 @@ const AdsterraBannerUnit: React.FC<{
       clearTimeout(fallbackTimer);
       if (unmountTimer) clearTimeout(unmountTimer);
     };
-  }, [shouldRender, codeSignature, frameId, maxHeight]);
+  }, [shouldRender, codeSignature, frameId, maxHeight, initialHeight]);
 
   if (!shouldRender || phase === 'hidden') {
     return null;
@@ -419,18 +471,18 @@ const AdsterraBannerUnit: React.FC<{
       <div
         className={`w-full ${containerClass} rounded-2xl transition-colors duration-300 ${
           isLoaded
-            ? 'border border-slate-200/80 dark:border-slate-800/70 bg-white/80 dark:bg-slate-900/40 p-2.5 sm:p-3 shadow-xs'
-            : 'border border-transparent bg-transparent p-1'
+            ? 'border border-slate-200/80 dark:border-slate-800/70 bg-white/80 dark:bg-slate-900/40 p-1.5 sm:p-2.5 shadow-xs'
+            : 'border border-transparent bg-transparent p-0'
         }`}
       >
         {isLoaded && (
-          <div className="flex items-center justify-center pb-1.5 mb-1.5">
+          <div className="flex items-center justify-center pb-1 mb-1">
             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100/80 dark:bg-slate-800/50 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               {isBn ? 'Sponsored / বিজ্ঞাপন' : 'Sponsored / Advertisement'}
             </span>
           </div>
         )}
-        <div className="w-full min-w-[160px] flex justify-center items-center bg-transparent overflow-hidden rounded-xl">
+        <div className="w-full flex justify-center items-center bg-transparent overflow-hidden rounded-xl">
           <iframe
             key={codeSignature}
             ref={iframeRef}
@@ -440,11 +492,12 @@ const AdsterraBannerUnit: React.FC<{
             referrerPolicy="strict-origin-when-cross-origin"
             scrolling="no"
             style={{
+              width: `${initialWidth}px`,
+              maxWidth: '100%',
               height: `${frameHeight}px`,
-              maxWidth: `${Math.max(initialWidth, 320)}px`,
               backgroundColor: 'transparent'
             }}
-            className="w-full max-w-full border-0 bg-transparent overflow-hidden block transition-[height] duration-300 ease-out"
+            className="border-0 bg-transparent overflow-hidden block transition-[height] duration-300 ease-out"
           />
         </div>
       </div>
@@ -453,9 +506,11 @@ const AdsterraBannerUnit: React.FC<{
 };
 
 const AdsterraBannerInner: React.FC<AdsterraBannerProps> = ({
-  adsConfig,
-  language = 'bn'
+  adsConfig: providedConfig,
+  language = 'bn',
+  placement = 'all'
 }) => {
+  const adsConfig = useLiveAdsConfig(providedConfig);
   const isBn = language === 'bn';
 
   if (!adsConfig.adsEnabled) {
@@ -465,78 +520,104 @@ const AdsterraBannerInner: React.FC<AdsterraBannerProps> = ({
   // Backward compatibility: Banner 300x250 falls back to legacy bannerEnabled / bannerCode
   const banner300x250Enabled = adsConfig.banner300x250Enabled ?? adsConfig.bannerEnabled;
   const banner300x250Code = (adsConfig.banner300x250Code ?? adsConfig.bannerCode ?? '').trim();
+  const banner320x50Enabled = Boolean(adsConfig.banner320x50Enabled);
+  const banner320x50Code = (adsConfig.banner320x50Code || '').trim();
 
   const activeUnits: BannerUnitConfig[] = [];
 
-  if (banner300x250Enabled && banner300x250Code) {
-    activeUnits.push({
-      key: 'banner300x250',
-      code: banner300x250Code,
-      initialWidth: 300,
-      initialHeight: 250,
-      maxHeight: 420,
-      containerClass: 'max-w-[360px] sm:max-w-full'
-    });
-  }
-  if (adsConfig.banner468x60Enabled && (adsConfig.banner468x60Code || '').trim()) {
-    activeUnits.push({
-      key: 'banner468x60',
-      code: (adsConfig.banner468x60Code || '').trim(),
-      initialWidth: 468,
-      initialHeight: 60,
-      maxHeight: 160,
-      containerClass: 'max-w-[520px] sm:max-w-full'
-    });
-  }
-  if (adsConfig.banner320x50Enabled && (adsConfig.banner320x50Code || '').trim()) {
-    activeUnits.push({
-      key: 'banner320x50',
-      code: (adsConfig.banner320x50Code || '').trim(),
-      initialWidth: 320,
-      initialHeight: 50,
-      maxHeight: 140,
-      containerClass: 'max-w-[360px] sm:max-w-full'
-    });
-  }
-  if (adsConfig.banner728x90Enabled && (adsConfig.banner728x90Code || '').trim()) {
-    activeUnits.push({
-      key: 'banner728x90',
-      code: (adsConfig.banner728x90Code || '').trim(),
-      initialWidth: 728,
-      initialHeight: 90,
-      maxHeight: 180,
-      containerClass: 'max-w-full'
-    });
-  }
-  if (adsConfig.banner160x300Enabled && (adsConfig.banner160x300Code || '').trim()) {
-    activeUnits.push({
-      key: 'banner160x300',
-      code: (adsConfig.banner160x300Code || '').trim(),
-      initialWidth: 160,
-      initialHeight: 300,
-      maxHeight: 380,
-      containerClass: 'max-w-[260px]'
-    });
-  }
-  if (adsConfig.banner160x600Enabled && (adsConfig.banner160x600Code || '').trim()) {
-    activeUnits.push({
-      key: 'banner160x600',
-      code: (adsConfig.banner160x600Code || '').trim(),
-      initialWidth: 160,
-      initialHeight: 600,
-      maxHeight: 680,
-      containerClass: 'max-w-[260px]'
-    });
-  }
-  if (adsConfig.nativeBannerEnabled && (adsConfig.nativeBannerCode || '').trim()) {
-    activeUnits.push({
-      key: 'nativeBanner',
-      code: (adsConfig.nativeBannerCode || '').trim(),
-      initialWidth: 468,
-      initialHeight: 220,
-      maxHeight: 680,
-      containerClass: 'max-w-full'
-    });
+  if (placement === 'top320x50') {
+    if (banner320x50Enabled && banner320x50Code) {
+      activeUnits.push({
+        key: 'banner320x50',
+        code: banner320x50Code,
+        initialWidth: 320,
+        initialHeight: 50,
+        maxHeight: 90,
+        containerClass: 'max-w-[344px]'
+      });
+    }
+  } else if (placement === 'bottom300x250') {
+    if (banner300x250Enabled && banner300x250Code) {
+      activeUnits.push({
+        key: 'banner300x250',
+        code: banner300x250Code,
+        initialWidth: 300,
+        initialHeight: 250,
+        maxHeight: 300,
+        containerClass: 'max-w-[340px]'
+      });
+    }
+  } else {
+    if (banner300x250Enabled && banner300x250Code) {
+      activeUnits.push({
+        key: 'banner300x250',
+        code: banner300x250Code,
+        initialWidth: 300,
+        initialHeight: 250,
+        maxHeight: 300,
+        containerClass: 'max-w-[340px]'
+      });
+    }
+    if (adsConfig.banner468x60Enabled && (adsConfig.banner468x60Code || '').trim()) {
+      activeUnits.push({
+        key: 'banner468x60',
+        code: (adsConfig.banner468x60Code || '').trim(),
+        initialWidth: 468,
+        initialHeight: 60,
+        maxHeight: 160,
+        containerClass: 'max-w-[520px] sm:max-w-full'
+      });
+    }
+    if (banner320x50Enabled && banner320x50Code) {
+      activeUnits.push({
+        key: 'banner320x50',
+        code: banner320x50Code,
+        initialWidth: 320,
+        initialHeight: 50,
+        maxHeight: 90,
+        containerClass: 'max-w-[344px]'
+      });
+    }
+    if (adsConfig.banner728x90Enabled && (adsConfig.banner728x90Code || '').trim()) {
+      activeUnits.push({
+        key: 'banner728x90',
+        code: (adsConfig.banner728x90Code || '').trim(),
+        initialWidth: 728,
+        initialHeight: 90,
+        maxHeight: 180,
+        containerClass: 'max-w-full'
+      });
+    }
+    if (adsConfig.banner160x300Enabled && (adsConfig.banner160x300Code || '').trim()) {
+      activeUnits.push({
+        key: 'banner160x300',
+        code: (adsConfig.banner160x300Code || '').trim(),
+        initialWidth: 160,
+        initialHeight: 300,
+        maxHeight: 380,
+        containerClass: 'max-w-[260px]'
+      });
+    }
+    if (adsConfig.banner160x600Enabled && (adsConfig.banner160x600Code || '').trim()) {
+      activeUnits.push({
+        key: 'banner160x600',
+        code: (adsConfig.banner160x600Code || '').trim(),
+        initialWidth: 160,
+        initialHeight: 600,
+        maxHeight: 680,
+        containerClass: 'max-w-[260px]'
+      });
+    }
+    if (adsConfig.nativeBannerEnabled && (adsConfig.nativeBannerCode || '').trim()) {
+      activeUnits.push({
+        key: 'nativeBanner',
+        code: (adsConfig.nativeBannerCode || '').trim(),
+        initialWidth: 468,
+        initialHeight: 220,
+        maxHeight: 680,
+        containerClass: 'max-w-full'
+      });
+    }
   }
 
   if (activeUnits.length === 0) {
@@ -555,6 +636,7 @@ const AdsterraBannerInner: React.FC<AdsterraBannerProps> = ({
           initialHeight={unit.initialHeight}
           maxHeight={unit.maxHeight}
           containerClass={unit.containerClass}
+          configTimestamp={adsConfig.updatedAtMs}
         />
       ))}
     </div>
@@ -827,18 +909,13 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
 
     const handleMessage = (event: MessageEvent) => {
       try {
-        if (
-          event.origin !== 'null' ||
-          !iframeRef.current ||
-          event.source !== iframeRef.current.contentWindow
-        ) {
+        if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) {
           return;
         }
         const payload = event.data as {
           type?: string;
           id?: string;
           hasContent?: boolean;
-          failed?: boolean;
           height?: number;
         } | null;
 
@@ -852,10 +929,8 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
               Number.isFinite(payload.height) &&
               payload.height > 0
             ) {
-              setFrameHeight(Math.min(unit.maxHeight, Math.max(50, Math.ceil(payload.height))));
+              setFrameHeight(Math.min(unit.maxHeight, Math.max(unit.initialHeight, Math.ceil(payload.height))));
             }
-          } else if (payload.failed) {
-            collapseAndClose();
           }
         }
       } catch {

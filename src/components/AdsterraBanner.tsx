@@ -70,7 +70,7 @@ function normalizeAdSnippet(
   // Case 1: Admin pasted a plain 32-char Adsterra hex key (e.g. "a1b2c3...")
   if (/^[a-fA-F0-9]{32}$/.test(unwrappedKey)) {
     return `<script type="text/javascript">
-  atOptions = {
+  window.atOptions = {
     'key' : ${JSON.stringify(unwrappedKey)},
     'format' : 'iframe',
     'height' : ${slotHeight},
@@ -87,7 +87,7 @@ function normalizeAdSnippet(
     const keyMatch = safeUrl.match(/\/([a-fA-F0-9]{32})\/invoke\.js(?:[?#]|$)/i);
     if (keyMatch) {
       return `<script type="text/javascript">
-  atOptions = {
+  window.atOptions = {
     'key' : ${JSON.stringify(keyMatch[1])},
     'format' : 'iframe',
     'height' : ${slotHeight},
@@ -102,14 +102,14 @@ function normalizeAdSnippet(
 
   // Case 3: Admin pasted raw JS (e.g. atOptions = {...}) without <script> wrapper
   if (!/<[a-z][\s\S]*>/i.test(trimmed) && /\batOptions\b|document\.write/i.test(trimmed)) {
-    return `<script type="text/javascript">\n${trimmed.replace(/\b(?:const|let)\s+atOptions\b/g, 'window.atOptions')}\n</script>`;
+    return `<script type="text/javascript">\n${trimmed.replace(/\b(?:const|let|var)\s+atOptions\b/g, 'window.atOptions')}\n</script>`;
   }
 
   // Case 4: Standard HTML/script snippet — normalize protocol-relative // and http:// script URLs to https://
   let html = trimmed
     .replace(/(<script\b[^>]*\bsrc\s*=\s*["'])\/\/([^"']+["'])/gi, '$1https://$2')
     .replace(/(<script\b[^>]*\bsrc\s*=\s*["'])http:\/\/([^"']+["'])/gi, '$1https://$2')
-    .replace(/\b(?:const|let)\s+atOptions\b/g, 'window.atOptions');
+    .replace(/\b(?:const|let|var)\s+atOptions\b/g, 'window.atOptions');
 
   // Adsterra invoke.js relies on synchronous document.write when paired with atOptions
   if (/\batOptions\b/i.test(html) && !/\bcontainer-[a-f0-9]+\b/i.test(html)) {
@@ -137,28 +137,54 @@ function buildSandboxedAdDocument(
         margin: 0;
         padding: 0;
         background: transparent !important;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
         width: 100%;
-        min-height: 1px;
+        text-align: center;
         overflow: hidden;
         font-family: system-ui, -apple-system, sans-serif;
       }
       #ad-root {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        width: 100%;
+        display: inline-block;
+        min-width: ${slotWidth}px;
+        min-height: ${slotHeight}px;
+        max-width: 100%;
+        margin: 0 auto;
+        text-align: center;
+        vertical-align: top;
         background: transparent;
       }
       img, iframe {
         max-width: 100% !important;
+        border: 0;
       }
     </style>
     <script>
+      (function () {
+        function createMemStorage() {
+          var store = {};
+          return {
+            getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+            setItem: function (k, v) { store[String(k)] = String(v); },
+            removeItem: function (k) { delete store[String(k)]; },
+            clear: function () { store = {}; },
+            key: function (i) { var keys = Object.keys(store); return keys[i] || null; },
+            get length() { return Object.keys(store).length; }
+          };
+        }
+        try {
+          var memLocal = createMemStorage();
+          var memSession = createMemStorage();
+          Object.defineProperty(window, 'localStorage', { configurable: true, get: function () { return memLocal; } });
+          Object.defineProperty(window, 'sessionStorage', { configurable: true, get: function () { return memSession; } });
+        } catch (e) {}
+        try {
+          var memCookie = '';
+          Object.defineProperty(document, 'cookie', {
+            configurable: true,
+            get: function () { return memCookie; },
+            set: function (v) { memCookie = String(v || ''); }
+          });
+        } catch (e) {}
+      })();
       window.__adScriptFailed = false;
       window.onerror = function() { return true; };
       window.addEventListener('error', function(e) {
@@ -281,6 +307,7 @@ function buildSandboxedAdDocument(
         setTimeout(postState, 2500);
         setTimeout(postState, 4500);
         setTimeout(postState, 7200);
+        setTimeout(postState, 10500);
 
         if (typeof MutationObserver !== 'undefined' && document.body) {
           try {
@@ -430,7 +457,7 @@ const AdsterraBannerUnit: React.FC<{
 
     window.addEventListener('message', handleMessage);
 
-    // Ping opaque sandbox frame before 8s collapse threshold
+    // Ping opaque sandbox frame before 12s collapse threshold
     const pingTimer = setTimeout(() => {
       if (hasContentRef.current) return;
       try {
@@ -441,10 +468,10 @@ const AdsterraBannerUnit: React.FC<{
       } catch {
         // Ignore cross-frame post errors
       }
-    }, 7300);
+    }, 11000);
 
-    // 8.5-second fallback: collapse smoothly if ad-blocker or zero-fill prevented visible ad content
-    const fallbackTimer = setTimeout(collapseGracefully, 8500);
+    // 12-second fallback: collapse smoothly if ad-blocker or zero-fill prevented visible ad content
+    const fallbackTimer = setTimeout(collapseGracefully, 12000);
 
     return () => {
       window.removeEventListener('message', handleMessage);
@@ -533,7 +560,7 @@ const AdsterraBannerInner: React.FC<AdsterraBannerProps> = ({
         initialWidth: 320,
         initialHeight: 50,
         maxHeight: 90,
-        containerClass: 'max-w-[344px]'
+        containerClass: 'max-w-[348px]'
       });
     }
   } else if (placement === 'bottom300x250') {
@@ -575,7 +602,7 @@ const AdsterraBannerInner: React.FC<AdsterraBannerProps> = ({
         initialWidth: 320,
         initialHeight: 50,
         maxHeight: 90,
-        containerClass: 'max-w-[344px]'
+        containerClass: 'max-w-[348px]'
       });
     }
     if (adsConfig.banner728x90Enabled && (adsConfig.banner728x90Code || '').trim()) {

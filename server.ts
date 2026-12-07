@@ -513,9 +513,9 @@ const MICROEARN_BASE_SYSTEM_INSTRUCTION = `You are the **MicroEarn BD AI Assista
    - Joining and earning on MicroEarn BD is **100% free** (no membership fee, registration fee, or security deposit required).
    - Sign in securely via Email/Password or Google Sign-In.
 2. Educational Coin Tasks & Coin Conversion:
-   - **Math Task**: Solve addition problems → **+50 Coins** per right answer. Wrong answers skip immediately to a brand-new problem.
-   - **Quiz Job**: Answer general-knowledge / trivia MCQs → **+50 Coins** per right answer.
-   - **Captcha Solving**: Select matching visual/text captcha → **+50 Coins** per right answer. Wrong selection skips immediately.
+   - **Math Task**: Solve addition problems → **+20 Coins** per right answer. Wrong answers skip immediately to a brand-new problem.
+   - **Quiz Job**: Answer general-knowledge / trivia MCQs → **+20 Coins** per right answer.
+   - **Captcha Solving**: Select matching visual/text captcha → **+20 Coins** per right answer. Wrong selection skips immediately.
    - **Coin-to-BDT Conversion Rate**: Strictly **1,000 Coins = ৳1.00 BDT**. Logged-in members can convert anytime once coins reach ≥ 1,000.
 3. Reselling Hub & Smart Escrow Protection:
    - Zero-investment wholesale reselling: members share product posts/links on Facebook, WhatsApp, or TikTok and submit Cash-on-Delivery (COD) customer orders.

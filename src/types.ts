@@ -49,6 +49,8 @@ export interface Product {
   features: string[];
 }
 
+export type MicroJobProofFieldKey = 'screenshot' | 'username' | 'trxId' | 'comment';
+
 export interface MicroJob {
   id: string;
   title: string;
@@ -61,6 +63,8 @@ export interface MicroJob {
   totalSlots: number;
   instructions: string[];
   proofPlaceholder: string;
+  proofFields?: MicroJobProofFieldKey[];
+  customProofLabel?: string;
   targetUrl: string;
   isUserGenerated?: boolean;
   postedBy?: string;

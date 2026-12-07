@@ -556,6 +556,7 @@ async function ensureFirestoreUserProfileInternal(
       resolvedReferrer = await resolveReferrerLookup(cleanRefInput, uid, refCode);
     }
     const validReferrerId = resolvedReferrer ? resolvedReferrer.referrerId : '';
+    const startingBalance = validReferrerId ? 2 : 0;
 
     const createProfilePayload = () => {
       const batch = writeBatch(db);
@@ -563,7 +564,7 @@ async function ensureFirestoreUserProfileInternal(
         uid,
         name: safeName,
         role: isBootstrappedAdmin ? 'admin' : 'user',
-        balance: 0,
+        balance: startingBalance,
         pendingEscrowBalance: 0,
         coins: initialCoins,
         memberTier: isBootstrappedAdmin ? 'মাস্টার অ্যাডমিন' : 'ভেরিফাইড মেম্বার',
@@ -585,6 +586,20 @@ async function ensureFirestoreUserProfileInternal(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
+      if (validReferrerId) {
+        const joinTxId = sanitizeId(`TX-JOIN-${uid.slice(0, 12).toUpperCase()}`);
+        batch.set(doc(db, 'transactions', joinTxId), {
+          id: joinTxId,
+          userId: uid,
+          type: 'referral_bonus',
+          title: truncateStr('রেফারেল জয়েনিং বোনাস (+৳২)', 240),
+          amount: 2,
+          date: truncateStr(joinedDate, 80, 'আজ'),
+          status: 'completed',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      }
       return batch.commit();
     };
 
@@ -601,7 +616,7 @@ async function ensureFirestoreUserProfileInternal(
         phone: cleanPhone,
         email: safeEmail,
         role: isBootstrappedAdmin ? 'admin' : 'user',
-        balance: 0,
+        balance: startingBalance,
         pendingEscrowBalance: 0,
         coins: initialCoins,
         memberTier: isBootstrappedAdmin ? 'মাস্টার অ্যাডমিন' : 'ভেরিফাইড মেম্বার',
@@ -636,7 +651,7 @@ async function ensureFirestoreUserProfileInternal(
               phone: cleanPhone,
               email: safeEmail,
               role: isBootstrappedAdmin ? 'admin' : 'user',
-              balance: 0,
+              balance: startingBalance,
               pendingEscrowBalance: 0,
               coins: initialCoins,
               memberTier: isBootstrappedAdmin ? 'মাস্টার অ্যাডমিন' : 'ভেরিফাইড মেম্বার',
@@ -1804,6 +1819,17 @@ export async function createFirestoreMicroJob(job: MicroJob, authorId: string): 
     updatedAt: serverTimestamp()
   };
 
+  const safeProofFields = Array.isArray(job.proofFields)
+    ? Array.from(
+        new Set(
+          job.proofFields.filter((f): f is NonNullable<MicroJob['proofFields']>[number] =>
+            f === 'screenshot' || f === 'username' || f === 'trxId' || f === 'comment'
+          )
+        )
+      ).slice(0, 4)
+    : [];
+  const safeCustomProofLabel = job.customProofLabel ? truncateStr(job.customProofLabel, 200) : '';
+
   if (job.titleEn) payload.titleEn = truncateStr(job.titleEn, 240);
   if (typeof job.isUserGenerated === 'boolean') payload.isUserGenerated = job.isUserGenerated;
   if (job.postedBy) payload.postedBy = truncateStr(job.postedBy, 100);
@@ -1812,6 +1838,8 @@ export async function createFirestoreMicroJob(job: MicroJob, authorId: string): 
   if (typeof job.totalBudget === 'number' && Number.isFinite(job.totalBudget)) {
     payload.totalBudget = Math.max(0, Number(job.totalBudget.toFixed(2)));
   }
+  if (safeProofFields.length > 0) payload.proofFields = safeProofFields;
+  if (safeCustomProofLabel) payload.customProofLabel = safeCustomProofLabel;
 
   try {
     await setDoc(doc(db, 'jobs', id), payload);
@@ -2213,6 +2241,17 @@ export async function createFirestoreUserJobWithTx(
     updatedAt: serverTimestamp()
   };
 
+  const safeProofFields = Array.isArray(job.proofFields)
+    ? Array.from(
+        new Set(
+          job.proofFields.filter((f): f is NonNullable<MicroJob['proofFields']>[number] =>
+            f === 'screenshot' || f === 'username' || f === 'trxId' || f === 'comment'
+          )
+        )
+      ).slice(0, 4)
+    : [];
+  const safeCustomProofLabel = job.customProofLabel ? truncateStr(job.customProofLabel, 200) : '';
+
   if (job.titleEn) jobPayload.titleEn = truncateStr(job.titleEn, 240);
   if (typeof job.isUserGenerated === 'boolean') jobPayload.isUserGenerated = job.isUserGenerated;
   if (job.postedBy) jobPayload.postedBy = truncateStr(job.postedBy, 100);
@@ -2221,6 +2260,8 @@ export async function createFirestoreUserJobWithTx(
   if (typeof job.totalBudget === 'number' && Number.isFinite(job.totalBudget)) {
     jobPayload.totalBudget = Math.max(0, Number(job.totalBudget.toFixed(2)));
   }
+  if (safeProofFields.length > 0) jobPayload.proofFields = safeProofFields;
+  if (safeCustomProofLabel) jobPayload.customProofLabel = safeCustomProofLabel;
 
   const txPayload: Record<string, unknown> = {
     id: txId,
@@ -3372,7 +3413,6 @@ async function processNewUserReferralAttribution(
 
   let deviceHash = 'fp_fallback_device';
   let deviceMarkerId = 'DEV-FALLBACK';
-  const suspicionReasons: string[] = [];
 
   try {
     deviceHash = sanitizeId(await computeDeviceFingerprintHash());
@@ -3385,26 +3425,7 @@ async function processNewUserReferralAttribution(
     deviceMarkerId = 'DEV-FALLBACK';
   }
 
-  // 1. Browser local history check (prior accounts on this browser)
-  const knownLocalAccounts = readKnownLocalAccounts().filter(id => id !== safeUid);
-  if (knownLocalAccounts.length > 0) {
-    suspicionReasons.push('multi_account_same_browser_storage');
-  }
-
-  const lastLocalSignupMs = readLastLocalSignupMs();
-  if (lastLocalSignupMs > 0 && nowMs - lastLocalSignupMs < 15 * 60 * 1000) {
-    suspicionReasons.push('rapid_signup_same_browser');
-  }
-
-  // 2. Automation / Bot indicator check
-  const botReasons = detectAutomationOrBotIndicators();
-  for (const reason of botReasons) {
-    if (!suspicionReasons.includes(reason)) {
-      suspicionReasons.push(reason);
-    }
-  }
-
-  // 3. Cross-session device fingerprint registry check & increment
+  // Non-blocking device record sync
   try {
     const deviceRef = doc(db, 'referralDevices', deviceHash);
     const deviceSnap = await getDocWithOfflineRetry(deviceRef);
@@ -3418,15 +3439,6 @@ async function processNewUserReferralAttribution(
         updatedAt: serverTimestamp()
       });
     } else {
-      const devData = deviceSnap.data();
-      const firstUid = String(devData.firstUserId || '');
-      const prevSignupMs = Number(devData.lastSignupAtMs || 0);
-      if (firstUid && firstUid !== safeUid) {
-        suspicionReasons.push('multi_account_same_device_fingerprint');
-      }
-      if (prevSignupMs > 0 && nowMs - prevSignupMs < 15 * 60 * 1000) {
-        suspicionReasons.push('rapid_signup_same_device_fingerprint');
-      }
       await updateDoc(deviceRef, {
         accountCount: increment(1),
         lastSignupAtMs: nowMs,
@@ -3434,13 +3446,13 @@ async function processNewUserReferralAttribution(
       });
     }
   } catch {
-    // Do not block signup if device counter write fails
+    // Non-blocking telemetry only
   }
 
   recordKnownLocalAccount(safeUid);
   recordLastLocalSignupMs(nowMs);
 
-  // If no valid external referrer exists, no referral record or bonus is created
+  // If no valid external referrer exists, no referral record or referrer bonus is created
   if (!resolvedReferrer || !resolvedReferrer.referrerId || resolvedReferrer.referrerId === safeUid) {
     return;
   }
@@ -3463,59 +3475,13 @@ async function processNewUserReferralAttribution(
     80,
     'আজ'
   );
-  const cleanReasons = suspicionReasons.slice(0, 10).map(r => truncateStr(r, 120));
+  const txId = sanitizeId(
+    'TX-REF-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(100 + Math.random() * 900)
+  );
 
-  if (cleanReasons.length === 0) {
-    const txId = sanitizeId(
-      'TX-REF-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(100 + Math.random() * 900)
-    );
-    try {
-      const batch = writeBatch(db);
-      batch.set(referralRef, {
-        id: safeUid,
-        referrerId,
-        referrerName,
-        referredUserId: safeUid,
-        referredUserName: safeNewName,
-        deviceHash,
-        deviceMarkerId,
-        suspicionReasons: [],
-        bonusAmount: 2,
-        bonusCredited: true,
-        status: 'approved_auto',
-        payoutTransactionId: txId,
-        date: dateStr,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
-      batch.update(doc(db, 'users', referrerId), {
-        balance: increment(2),
-        referralsCount: increment(1),
-        referralEarnings: increment(2),
-        updatedAt: serverTimestamp()
-      });
-      batch.set(doc(db, 'transactions', txId), {
-        id: txId,
-        userId: referrerId,
-        type: 'referral_bonus',
-        title: truncateStr(`রেফারেল বোনাস (+৳২) — ${safeNewName}`, 240),
-        amount: 2,
-        date: dateStr,
-        status: 'completed',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
-      await batch.commit();
-      return;
-    } catch {
-      // Fallback: if referrer is restricted/blocked or atomic auto-credit fails, hold for admin review
-      cleanReasons.push('referrer_verification_required');
-    }
-  }
-
-  // Suspicious / multi-account / bot referral -> hold cleanly without crediting ৳2
   try {
-    await setDoc(referralRef, {
+    const batch = writeBatch(db);
+    batch.set(referralRef, {
       id: safeUid,
       referrerId,
       referrerName,
@@ -3523,16 +3489,35 @@ async function processNewUserReferralAttribution(
       referredUserName: safeNewName,
       deviceHash,
       deviceMarkerId,
-      suspicionReasons: cleanReasons,
+      suspicionReasons: [],
       bonusAmount: 2,
-      bonusCredited: false,
-      status: 'flagged_pending',
+      bonusCredited: true,
+      status: 'approved_auto',
+      payoutTransactionId: txId,
       date: dateStr,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     });
+    batch.update(doc(db, 'users', referrerId), {
+      balance: increment(2),
+      referralsCount: increment(1),
+      referralEarnings: increment(2),
+      updatedAt: serverTimestamp()
+    });
+    batch.set(doc(db, 'transactions', txId), {
+      id: txId,
+      userId: referrerId,
+      type: 'referral_bonus',
+      title: truncateStr(`রেফারেল বোনাস (+৳২) — ${safeNewName}`, 240),
+      amount: 2,
+      date: dateStr,
+      status: 'completed',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    await batch.commit();
   } catch (error) {
-    console.warn('Flagged referral log notice:', error);
+    console.warn('Instant referral attribution notice:', error);
   }
 }
 

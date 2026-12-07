@@ -169,7 +169,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 }) => {
   const isBn = language === 'bn';
   const [activeTab, setActiveTab] = useState<'dashboard' | 'active_users' | 'blocked_users' | 'appeals' | 'complaints' | 'support_messages' | 'ads_manager' | 'ai_support_settings' | 'withdrawals' | 'orders' | 'products' | 'jobs_proofs' | 'live_users' | 'gift_codes' | 'history_archive' | 'referrals'>('dashboard');
-  const [referralFilter, setReferralFilter] = useState<'flagged_pending' | 'approved' | 'rejected' | 'all'>('flagged_pending');
+  const [referralFilter, setReferralFilter] = useState<'flagged_pending' | 'approved' | 'rejected' | 'all'>('approved');
   const [busyReferralId, setBusyReferralId] = useState<string | null>(null);
   const [rejectingReferralId, setRejectingReferralId] = useState<string | null>(null);
   const [referralRejectReason, setReferralRejectReason] = useState<string>('একই ডিভাইস বা সন্দেহজনক মাল্টি-অ্যাকাউন্ট');
@@ -3745,6 +3745,11 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                             {pendingCountForJob > 0 ? ` • পেন্ডিং রিভিউ: ${pendingCountForJob} টি` : ''}
                             {job.paymentTrxId ? ` • TrxID: ${job.paymentTrxId}` : ''}
                           </div>
+                          {job.proofPlaceholder && (
+                            <div className="text-[11px] text-cyan-300/90">
+                              চাওয়া প্রমাণ: {job.proofPlaceholder}
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0 flex-wrap">
@@ -5958,7 +5963,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       রেফারেল সিকিউরিটি ও পেন্ডিং রিভিউ (Referral Anti-Fraud Queue)
                     </h3>
                     <p className="text-xs text-slate-300 mt-1">
-                      ক্লিন রেফারেল অটোমেটিক ৳২.০০ পায়। একই ডিভাইস/ব্রাউজার, দ্রুত একাধিক অ্যাকাউন্ট বা বট সিগন্যাল ধরা পড়লে তা এখানে হোল্ড থাকে।
+                      সকল বৈধ রেফারেল রেজিস্ট্রেশনে নতুন ইউজার এবং রেফারার সাথে সাথেই অটোমেটিক ৳২.০০ বোনাস পান (কোনো পেন্ডিং হোল্ড ছাড়াই)।
                     </p>
                   </div>
                 </div>

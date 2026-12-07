@@ -48,6 +48,10 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [activeJob, setActiveJob] = useState<MicroJob | null>(null);
   const [proofText, setProofText] = useState('');
+  const [usernameProof, setUsernameProof] = useState('');
+  const [trxIdProof, setTrxIdProof] = useState('');
+  const [commentProof, setCommentProof] = useState('');
+  const [customProofText, setCustomProofText] = useState('');
   const [mockScreenshotName, setMockScreenshotName] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [proofError, setProofError] = useState<string | null>(null);
@@ -102,6 +106,10 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
     playSound('click');
     setActiveJob(job);
     setProofText('');
+    setUsernameProof('');
+    setTrxIdProof('');
+    setCommentProof('');
+    setCustomProofText('');
     setMockScreenshotName(null);
     setProofError(null);
   };
@@ -109,9 +117,17 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
   const handleMockUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       setMockScreenshotName(e.target.files[0].name);
+      if (proofError) setProofError(null);
       playSound('click');
     }
   };
+
+  const usesStructuredProofs = (job: MicroJob | null): boolean =>
+    Boolean(
+      job &&
+        ((Array.isArray(job.proofFields) && job.proofFields.length > 0) ||
+          Boolean(job.customProofLabel?.trim()))
+    );
 
   const handleSubmitProof = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -127,23 +143,85 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
       return;
     }
 
-    if (!proofText.trim() && !mockScreenshotName) {
-      playSound('error');
-      const errMsg = isBn
-        ? 'দয়া করে আপনার কাজের প্রুফ (ইউজারনেম বা স্ক্রিনশট) জমা দিন!'
-        : 'Please enter your work proof (username or screenshot)!';
-      setProofError(errMsg);
-      onShowToast(errMsg);
-      return;
-    }
-    setProofError(null);
+    let finalProofPayload = '';
 
+    if (usesStructuredProofs(activeJob)) {
+      const requested = activeJob.proofFields || [];
+      const customLabel = (activeJob.customProofLabel || '').trim();
+      const missingFields: string[] = [];
+      const compiledLines: string[] = [];
+
+      if (requested.includes('username')) {
+        const val = usernameProof.trim();
+        if (!val) {
+          missingFields.push(isBn ? 'ইউজারনেম / আইডি' : 'Username / ID');
+        } else {
+          compiledLines.push(`[ইউজারনেম/আইডি]: ${val}`);
+        }
+      }
+      if (requested.includes('trxId')) {
+        const val = trxIdProof.trim();
+        if (!val) {
+          missingFields.push(isBn ? 'লেনদেন TrxId' : 'Transaction TrxId');
+        } else {
+          compiledLines.push(`[TrxId]: ${val}`);
+        }
+      }
+      if (requested.includes('comment')) {
+        const val = commentProof.trim();
+        if (!val) {
+          missingFields.push(isBn ? 'মন্তব্য / রিভিউ টেক্সট' : 'Comment / Review');
+        } else {
+          compiledLines.push(`[কমেন্ট/রিভিউ]: ${val}`);
+        }
+      }
+      if (customLabel) {
+        const val = customProofText.trim();
+        if (!val) {
+          missingFields.push(customLabel);
+        } else {
+          compiledLines.push(`[${customLabel}]: ${val}`);
+        }
+      }
+      if (requested.includes('screenshot')) {
+        if (!mockScreenshotName) {
+          missingFields.push(isBn ? 'স্ক্রিনশট প্রমাণ' : 'Screenshot');
+        } else {
+          compiledLines.push(`[স্ক্রিনশট]: ${mockScreenshotName}`);
+        }
+      }
+
+      if (missingFields.length > 0) {
+        playSound('error');
+        const errMsg = isBn
+          ? `অনুগ্রহ করে প্রয়োজনীয় প্রমাণ দিন: ${missingFields.join(', ')}`
+          : `Please provide required proof: ${missingFields.join(', ')}`;
+        setProofError(errMsg);
+        onShowToast(errMsg);
+        return;
+      }
+
+      finalProofPayload = compiledLines.join('\n').slice(0, 980);
+    } else {
+      if (!proofText.trim() && !mockScreenshotName) {
+        playSound('error');
+        const errMsg = isBn
+          ? 'দয়া করে আপনার কাজের প্রুফ (ইউজারনেম বা স্ক্রিনশট) জমা দিন!'
+          : 'Please enter your work proof (username or screenshot)!';
+        setProofError(errMsg);
+        onShowToast(errMsg);
+        return;
+      }
+      finalProofPayload = proofText.trim() || mockScreenshotName || 'Proof Submitted';
+    }
+
+    setProofError(null);
     setIsSubmitting(true);
     playSound('cash');
 
     try {
       const submittedJob = activeJob;
-      await onCompleteJob(submittedJob, proofText.trim() || mockScreenshotName || 'Proof Submitted');
+      await onCompleteJob(submittedJob, finalProofPayload);
       setCompletedJobIds(prev => [...prev, submittedJob.id]);
       setActiveJob(null);
       playSound('success');
@@ -449,40 +527,150 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
                   <ExternalLink className="w-4 h-4 text-cyan-500" />
                 </a>
 
-                {/* Proof Form */}
+                {/* Dynamic Proof Form */}
                 <form onSubmit={handleSubmitProof} className="space-y-3.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <div>
-                    <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                      {isBn ? 'কাজের প্রমাণ (Proof Submission) *' : 'Proof Submission *'}
-                    </label>
-                    <textarea
-                      rows={3}
-                      required={!mockScreenshotName}
-                      placeholder={activeJob.proofPlaceholder}
-                      value={proofText}
-                      onChange={(e) => {
-                        setProofText(e.target.value);
-                        if (proofError) setProofError(null);
-                      }}
-                      className="w-full px-3.5 py-2.5 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
-                    />
-                  </div>
+                  {usesStructuredProofs(activeJob) ? (
+                    <>
+                      <div className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                        {isBn ? 'প্রয়োজনীয় প্রমাণ জমা দিন:' : 'Required Proof Fields:'}
+                      </div>
 
-                  <div>
-                    <label className="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                      {isBn ? 'স্ক্রিনশট আপলোড (ঐচ্ছিক)' : 'Upload Screenshot (Optional)'}
-                    </label>
-                    <label className="flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 hover:bg-slate-100 cursor-pointer text-sm text-slate-500">
-                      <Upload className="w-4 h-4 text-cyan-500" />
-                      <span>{mockScreenshotName ? mockScreenshotName : (isBn ? 'ক্লিক করে স্ক্রিনশট ফাইল দিন' : 'Select Screenshot')}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={handleMockUpload}
-                      />
-                    </label>
-                  </div>
+                      {(activeJob.proofFields || []).includes('username') && (
+                        <div>
+                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                            {isBn ? 'ইউজারনেম / আইডি *' : 'Username / ID *'}
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            placeholder={isBn ? 'আপনার ইউজারনেম বা চ্যানেলের নাম লিখুন...' : 'Enter your username or channel ID...'}
+                            value={usernameProof}
+                            onChange={(e) => {
+                              setUsernameProof(e.target.value);
+                              if (proofError) setProofError(null);
+                            }}
+                            className="w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
+                          />
+                        </div>
+                      )}
+
+                      {(activeJob.proofFields || []).includes('trxId') && (
+                        <div>
+                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                            {isBn ? 'লেনদেন TrxId *' : 'Transaction TrxId *'}
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            placeholder={isBn ? 'লেনদেনের TrxId লিখুন...' : 'Enter transaction TrxId...'}
+                            value={trxIdProof}
+                            onChange={(e) => {
+                              setTrxIdProof(e.target.value);
+                              if (proofError) setProofError(null);
+                            }}
+                            className="w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
+                          />
+                        </div>
+                      )}
+
+                      {(activeJob.proofFields || []).includes('comment') && (
+                        <div>
+                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                            {isBn ? 'মন্তব্য / রিভিউ টেক্সট *' : 'Comment / Review Text *'}
+                          </label>
+                          <textarea
+                            rows={2}
+                            required
+                            placeholder={isBn ? 'আপনি যে কমেন্ট বা রিভিউ লিখেছেন তা এখানে দিন...' : 'Paste your comment or review text...'}
+                            value={commentProof}
+                            onChange={(e) => {
+                              setCommentProof(e.target.value);
+                              if (proofError) setProofError(null);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
+                          />
+                        </div>
+                      )}
+
+                      {activeJob.customProofLabel?.trim() && (
+                        <div>
+                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                            {activeJob.customProofLabel.trim()} *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            placeholder={activeJob.customProofLabel.trim()}
+                            value={customProofText}
+                            onChange={(e) => {
+                              setCustomProofText(e.target.value);
+                              if (proofError) setProofError(null);
+                            }}
+                            className="w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
+                          />
+                        </div>
+                      )}
+
+                      {(activeJob.proofFields || []).includes('screenshot') && (
+                        <div>
+                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                            {isBn ? 'স্ক্রিনশট প্রমাণ *' : 'Screenshot Proof *'}
+                          </label>
+                          <label className="flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed border-cyan-400 dark:border-cyan-700 bg-cyan-50/40 dark:bg-slate-800/40 hover:bg-cyan-50 dark:hover:bg-slate-800 cursor-pointer text-sm text-slate-700 dark:text-slate-200 font-medium">
+                            <Upload className="w-4 h-4 text-cyan-500" />
+                            <span>
+                              {mockScreenshotName
+                                ? mockScreenshotName
+                                : isBn
+                                  ? 'ক্লিক করে স্ক্রিনশট ছবি আপলোড করুন'
+                                  : 'Click to upload screenshot'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={handleMockUpload}
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                          {isBn ? 'কাজের প্রমাণ (Proof Submission) *' : 'Proof Submission *'}
+                        </label>
+                        <textarea
+                          rows={3}
+                          required={!mockScreenshotName}
+                          placeholder={activeJob.proofPlaceholder}
+                          value={proofText}
+                          onChange={(e) => {
+                            setProofText(e.target.value);
+                            if (proofError) setProofError(null);
+                          }}
+                          className="w-full px-3.5 py-2.5 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                          {isBn ? 'স্ক্রিনশট আপলোড (ঐচ্ছিক)' : 'Upload Screenshot (Optional)'}
+                        </label>
+                        <label className="flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 hover:bg-slate-100 cursor-pointer text-sm text-slate-500">
+                          <Upload className="w-4 h-4 text-cyan-500" />
+                          <span>{mockScreenshotName ? mockScreenshotName : (isBn ? 'ক্লিক করে স্ক্রিনশট ফাইল দিন' : 'Select Screenshot')}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={handleMockUpload}
+                          />
+                        </label>
+                      </div>
+                    </>
+                  )}
 
                   {proofError && (
                     <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs sm:text-sm text-rose-600 dark:text-rose-300 flex items-center gap-2">

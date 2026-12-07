@@ -164,6 +164,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'title', 'titleEn', 'category', 'platform', 'reward', 'estimatedTime',
           'completedSlots', 'totalSlots', 'instructions', 'proofPlaceholder',
+          'proofFields', 'customProofLabel',
           'targetUrl', 'isUserGenerated', 'postedBy', 'senderPhone', 'paymentTrxId',
           'totalBudget', 'status', 'authorId', 'createdAt', 'updatedAt'
         ])
@@ -179,6 +180,17 @@ service cloud.firestore {
         && data.instructions is list && data.instructions.size() >= 1 && data.instructions.size() <= 10
         && data.instructions[0] is string && data.instructions[0].size() <= 300
         && data.proofPlaceholder is string && data.proofPlaceholder.size() >= 1 && data.proofPlaceholder.size() <= 240
+        && (!('proofFields' in data) || (
+          data.proofFields is list
+          && data.proofFields.size() >= 1
+          && data.proofFields.size() <= 4
+          && data.proofFields[0] is string
+          && data.proofFields[0] in ['screenshot', 'username', 'trxId', 'comment']
+          && (data.proofFields.size() < 2 || (data.proofFields[1] is string && data.proofFields[1] in ['screenshot', 'username', 'trxId', 'comment']))
+          && (data.proofFields.size() < 3 || (data.proofFields[2] is string && data.proofFields[2] in ['screenshot', 'username', 'trxId', 'comment']))
+          && (data.proofFields.size() < 4 || (data.proofFields[3] is string && data.proofFields[3] in ['screenshot', 'username', 'trxId', 'comment']))
+        ))
+        && (!('customProofLabel' in data) || (data.customProofLabel is string && data.customProofLabel.size() <= 200))
         && data.targetUrl is string && data.targetUrl.size() >= 1 && data.targetUrl.size() <= 500
         && (!('isUserGenerated' in data) || data.isUserGenerated is bool)
         && (!('postedBy' in data) || (data.postedBy is string && data.postedBy.size() <= 100))
@@ -572,7 +584,15 @@ service cloud.firestore {
         && isValidUserProfile(incoming())
         && incoming().uid == request.auth.uid
         && (incoming().role == 'user' || (isBootstrappedAdmin() && incoming().role == 'admin'))
-        && incoming().balance == 0
+        && (
+          incoming().balance == 0 ||
+          (incoming().balance == 2
+            && 'referredBy' in incoming()
+            && incoming().referredBy is string
+            && incoming().referredBy != ''
+            && incoming().referredBy != userId
+            && exists(/databases/$(database)/documents/users/$(incoming().referredBy)))
+        )
         && incoming().pendingEscrowBalance == 0
         && incoming().coins <= 5000
         && incoming().isBlocked == false
@@ -1156,7 +1176,7 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/jobs/$(incoming().refId)).data.authorId == request.auth.uid
             && getAfter(/databases/$(database)/documents/jobs/$(incoming().refId)).data.status == 'pending_admin_approval')
           ||
-          // 6. Clean Auto-Referral Bonus (+2 BDT to referrer upon verified clean device signup)
+          // 6. Instant Referral Bonus (+2 BDT to referrer upon verified referred signup)
           (incoming().userId != request.auth.uid
             && incoming().type == 'referral_bonus'
             && incoming().amount == 2
@@ -1167,6 +1187,20 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referredUserId == request.auth.uid
             && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.status == 'approved_auto'
             && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.payoutTransactionId == transactionId)
+          ||
+          // 7. New Referred User Joining Bonus (+2 BDT credited atomically during registration)
+          (incoming().userId == request.auth.uid
+            && incoming().type == 'referral_bonus'
+            && incoming().amount == 2
+            && incoming().status == 'completed'
+            && !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance == 2
+            && 'referredBy' in getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy is string
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy != ''
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy != request.auth.uid
+            && exists(/databases/$(database)/documents/users/$(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy)))
         );
 
       allow update: if isVerifiedUser()
@@ -1517,20 +1551,11 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy == incoming().referrerId
         && exists(/databases/$(database)/documents/users/$(incoming().referrerId))
         && (
-          // Path A: Flagged / suspicious / same-device / rapid / bot signup -> hold cleanly without crediting ৳2
-          (incoming().status == 'flagged_pending'
-            && incoming().bonusCredited == false
-            && !('payoutTransactionId' in incoming())
-            && incoming().suspicionReasons.size() >= 1)
-          ||
-          // Path B: Clean verified first-time device -> atomic ৳2 credit to referrer + ledger entry
+          // Instant Auto-Approved Referral (+2 BDT atomic credit to referrer + ledger entry, zero holds)
           (incoming().status == 'approved_auto'
             && incoming().bonusCredited == true
             && incoming().suspicionReasons.size() == 0
             && 'payoutTransactionId' in incoming()
-            && exists(/databases/$(database)/documents/referralDevices/$(incoming().deviceHash))
-            && get(/databases/$(database)/documents/referralDevices/$(incoming().deviceHash)).data.firstUserId == request.auth.uid
-            && get(/databases/$(database)/documents/referralDevices/$(incoming().deviceHash)).data.accountCount == 1
             && getAfter(/databases/$(database)/documents/users/$(incoming().referrerId)).data.balance
                 >= get(/databases/$(database)/documents/users/$(incoming().referrerId)).data.balance + 1.99
             && getAfter(/databases/$(database)/documents/users/$(incoming().referrerId)).data.balance

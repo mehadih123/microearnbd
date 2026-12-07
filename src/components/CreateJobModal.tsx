@@ -133,44 +133,69 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
       return;
     }
 
-    setIsSubmitting(true);
-    playSound('coin');
+      if (
+        !reqScreenshot &&
+        !reqUsername &&
+        !reqTrxId &&
+        !reqComment &&
+        !customProofNote.trim()
+      ) {
+        setError(
+          isBn
+            ? 'ওয়ার্কারের জন্য অন্তত একটি প্রমাণের ধরন নির্বাচন করুন বা কাস্টম নোট লিখুন'
+            : 'Please select at least one proof requirement or write a custom proof note'
+        );
+        playSound('error');
+        return;
+      }
 
-    setTimeout(() => {
-      const instructions = instructionsText
-        .split('\n')
-        .map(l => l.trim())
-        .filter(l => l.length > 0);
+      const selectedProofFields: Array<'screenshot' | 'username' | 'trxId' | 'comment'> = [];
+      if (reqScreenshot) selectedProofFields.push('screenshot');
+      if (reqUsername) selectedProofFields.push('username');
+      if (reqTrxId) selectedProofFields.push('trxId');
+      if (reqComment) selectedProofFields.push('comment');
+      const cleanCustomProof = customProofNote.trim();
 
-      const generatedProof = buildProofRequirementString();
+      setIsSubmitting(true);
+      playSound('coin');
 
-      const newJob: MicroJob = {
-        id: 'user-job-' + Date.now(),
-        title: title.trim(),
-        titleEn: title.trim(),
-        category: cleanCategory,
-        platform: cleanCategory,
-        reward: Number(rewardPerWorker),
-        estimatedTime,
-        completedSlots: 0,
-        totalSlots: Number(workerCount),
-        instructions: instructions.length > 0 ? instructions : [instructionsText.trim()],
-        proofPlaceholder: generatedProof,
-        targetUrl: targetUrl || 'https://youtube.com',
-        isUserGenerated: true,
-        postedBy: senderPhone,
-        senderPhone: senderPhone.trim(),
-        paymentTrxId: trxId.trim().toUpperCase(),
-        totalBudget: totalPayable,
-        status: 'pending_admin_approval',
-        createdAt: isBn ? 'আজ, এইমাত্র' : 'Just now'
-      };
+      setTimeout(() => {
+        const instructions = instructionsText
+          .split('\n')
+          .map(l => l.trim())
+          .filter(l => l.length > 0);
 
-      onSubmitJob(newJob);
-      setIsSubmitting(false);
-      setIsSuccess(true);
-      playSound('success');
-    }, 1000);
+        const generatedProof = buildProofRequirementString();
+
+        const newJob: MicroJob = {
+          id: 'user-job-' + Date.now(),
+          title: title.trim(),
+          titleEn: title.trim(),
+          category: cleanCategory,
+          platform: cleanCategory,
+          reward: Number(rewardPerWorker),
+          estimatedTime,
+          completedSlots: 0,
+          totalSlots: Number(workerCount),
+          instructions: instructions.length > 0 ? instructions : [instructionsText.trim()],
+          proofPlaceholder: generatedProof,
+          proofFields: selectedProofFields,
+          ...(cleanCustomProof ? { customProofLabel: cleanCustomProof } : {}),
+          targetUrl: targetUrl || 'https://youtube.com',
+          isUserGenerated: true,
+          postedBy: senderPhone,
+          senderPhone: senderPhone.trim(),
+          paymentTrxId: trxId.trim().toUpperCase(),
+          totalBudget: totalPayable,
+          status: 'pending_admin_approval',
+          createdAt: isBn ? 'আজ, এইমাত্র' : 'Just now'
+        };
+
+        onSubmitJob(newJob);
+        setIsSubmitting(false);
+        setIsSuccess(true);
+        playSound('success');
+      }, 1000);
   };
 
   if (!isOpen) return null;

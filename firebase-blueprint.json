@@ -332,6 +332,13 @@
           "minLength": 1,
           "maxLength": 240
         },
+        "proofFields": {
+          "type": "array"
+        },
+        "customProofLabel": {
+          "type": "string",
+          "maxLength": 200
+        },
         "targetUrl": {
           "type": "string",
           "minLength": 1,

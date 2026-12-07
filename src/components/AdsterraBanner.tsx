@@ -57,12 +57,16 @@ class AdRenderErrorBoundary extends Component<
   }
 }
 
+function normalizeSmartQuotesInScript(text: string): string {
+  return text.replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"');
+}
+
 function normalizeAdSnippet(
   rawCode: string,
   slotWidth: number,
   slotHeight: number
 ): string {
-  const trimmed = rawCode.trim();
+  const trimmed = normalizeSmartQuotesInScript(rawCode.trim());
   if (!trimmed) return '';
 
   const unwrappedKey = trimmed.replace(/^["'`]|["'`]$/g, '').trim();
@@ -102,7 +106,13 @@ function normalizeAdSnippet(
 
   // Case 3: Admin pasted raw JS (e.g. atOptions = {...}) without <script> wrapper
   if (!/<[a-z][\s\S]*>/i.test(trimmed) && /\batOptions\b|document\.write/i.test(trimmed)) {
-    return `<script type="text/javascript">\n${trimmed.replace(/\b(?:const|let|var)\s+atOptions\b/g, 'window.atOptions')}\n</script>`;
+    const normalizedJs = trimmed.replace(/\b(?:const|let|var)\s+atOptions\b/g, 'window.atOptions');
+    const embeddedKeyMatch = normalizedJs.match(/['"]key['"]\s*:\s*['"]([a-fA-F0-9]{32})['"]/i);
+    const hasInvoke = /invoke\.js/i.test(normalizedJs);
+    if (embeddedKeyMatch && !hasInvoke) {
+      return `<script type="text/javascript">\n${normalizedJs}\n</script>\n<script type="text/javascript" src="https://www.highperformanceformat.com/${embeddedKeyMatch[1]}/invoke.js"></script>`;
+    }
+    return `<script type="text/javascript">\n${normalizedJs}\n</script>`;
   }
 
   // Case 4: Standard HTML/script snippet — normalize protocol-relative // and http:// script URLs to https://
@@ -119,6 +129,17 @@ function normalizeAdSnippet(
   return html;
 }
 
+function getSafePublicOriginReferrer(): string {
+  try {
+    if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
+      return `${window.location.origin}/`;
+    }
+  } catch {
+    // Ignore window access issues
+  }
+  return '';
+}
+
 function buildSandboxedAdDocument(
   rawCode: string,
   frameId: string,
@@ -126,6 +147,7 @@ function buildSandboxedAdDocument(
   slotHeight: number
 ): string {
   const normalizedCode = normalizeAdSnippet(rawCode, slotWidth, slotHeight);
+  const safeParentOriginReferrer = getSafePublicOriginReferrer();
   return `<!doctype html>
 <html>
   <head>
@@ -143,13 +165,15 @@ function buildSandboxedAdDocument(
         font-family: system-ui, -apple-system, sans-serif;
       }
       #ad-root {
-        display: inline-block;
-        min-width: ${slotWidth}px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        max-width: ${slotWidth}px;
         min-height: ${slotHeight}px;
-        max-width: 100%;
         margin: 0 auto;
         text-align: center;
-        vertical-align: top;
         background: transparent;
       }
       img, iframe {
@@ -183,6 +207,15 @@ function buildSandboxedAdDocument(
             get: function () { return memCookie; },
             set: function (v) { memCookie = String(v || ''); }
           });
+        } catch (e) {}
+        try {
+          var fallbackRef = ${JSON.stringify(safeParentOriginReferrer)};
+          if (!document.referrer && fallbackRef) {
+            Object.defineProperty(document, 'referrer', {
+              configurable: true,
+              get: function () { return fallbackRef; }
+            });
+          }
         } catch (e) {}
       })();
       window.__adScriptFailed = false;
@@ -341,8 +374,11 @@ interface BannerUnitConfig {
   containerClass: string;
 }
 
+// Isolated data:text/html iframes always hold an opaque cross-origin relative to the parent app;
+// including allow-same-origin preserves the third-party origin for nested banner <iframe> creatives
+// (320x50 / 300x250) so their own cookies/storage don't throw SecurityError while parent remains unreachable.
 const AD_IFRAME_SANDBOX =
-  'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation';
+  'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation';
 
 const AdsterraBannerUnit: React.FC<{
   unitKey: string;
@@ -383,9 +419,10 @@ const AdsterraBannerUnit: React.FC<{
 
   const frameId = `ad-slot-${codeSignature}`;
 
-  const srcDoc = useMemo(() => {
+  const frameSrc = useMemo(() => {
     if (!shouldRender) return '';
-    return buildSandboxedAdDocument(trimmedCode, frameId, initialWidth, initialHeight);
+    const html = buildSandboxedAdDocument(trimmedCode, frameId, initialWidth, initialHeight);
+    return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
   }, [shouldRender, trimmedCode, frameId, initialWidth, initialHeight]);
 
   useEffect(() => {
@@ -514,7 +551,7 @@ const AdsterraBannerUnit: React.FC<{
             key={codeSignature}
             ref={iframeRef}
             title="Sponsored Advertisement"
-            srcDoc={srcDoc}
+            src={frameSrc}
             sandbox={AD_IFRAME_SANDBOX}
             referrerPolicy="strict-origin-when-cross-origin"
             scrolling="no"
@@ -910,14 +947,15 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
 
   const frameId = unit ? `task-ad-${unit.slotKey}-${openInstance}` : 'task-ad-none';
 
-  const srcDoc = useMemo(() => {
+  const frameSrc = useMemo(() => {
     if (!isOpen || !unit) return '';
-    return buildSandboxedAdDocument(
+    const html = buildSandboxedAdDocument(
       unit.code,
       frameId,
       unit.initialWidth,
       unit.initialHeight
     );
+    return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
   }, [isOpen, unit, frameId]);
 
   useEffect(() => {
@@ -1046,7 +1084,7 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
               key={frameId}
               ref={iframeRef}
               title="Task Sponsored Advertisement"
-              srcDoc={srcDoc}
+              src={frameSrc}
               sandbox={AD_IFRAME_SANDBOX}
               referrerPolicy="strict-origin-when-cross-origin"
               scrolling="no"

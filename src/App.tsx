@@ -115,7 +115,10 @@ import {
 } from './types';
 import { toggleMute, playSound } from './utils/audio';
 import { fetchQuizQuestions } from './utils/quizApi';
-import { captureAndSanitizeReferralParamFromUrl } from './utils/referralSecurity';
+import {
+  captureAndSanitizeReferralParamFromUrl,
+  getPendingReferralCode
+} from './utils/referralSecurity';
 
 export default function App() {
   // UI Theme preference
@@ -162,6 +165,7 @@ export default function App() {
   const [sideDrawerOpen, setSideDrawerOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'signup'>('login');
+  const [activeReferralCode, setActiveReferralCode] = useState<string>(() => getPendingReferralCode());
   const [mathModalOpen, setMathModalOpen] = useState(false);
   const [quizModalOpen, setQuizModalOpen] = useState(false);
   const [captchaModalOpen, setCaptchaModalOpen] = useState(false);
@@ -230,6 +234,17 @@ export default function App() {
   }
 
   useEffect(() => {
+    if (openedWithReferralRef.current) {
+      const pendingRef = getPendingReferralCode();
+      if (pendingRef) {
+        setActiveReferralCode(pendingRef);
+        setAuthModalMode('signup');
+        setAuthModalOpen(true);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
     guestCoinsRef.current = guestCoins;
   }, [guestCoins]);
 
@@ -272,6 +287,9 @@ export default function App() {
       const captured = captureAndSanitizeReferralParamFromUrl();
       if (captured) {
         openedWithReferralRef.current = true;
+        setActiveReferralCode(captured);
+        setAuthModalMode('signup');
+        setAuthModalOpen(true);
         setCurrentUser(null);
         setBalance(0);
         setPendingEscrowBalance(0);
@@ -370,6 +388,10 @@ export default function App() {
             totalSlots: Number(data.totalSlots || 100),
             instructions: Array.isArray(data.instructions) ? (data.instructions as string[]) : [],
             proofPlaceholder: (data.proofPlaceholder as string) || 'প্রুফ লিখুন...',
+            proofFields: Array.isArray(data.proofFields)
+              ? (data.proofFields as MicroJob['proofFields'])
+              : undefined,
+            customProofLabel: data.customProofLabel as string | undefined,
             targetUrl: (data.targetUrl as string) || 'https://youtube.com',
             isUserGenerated: Boolean(data.isUserGenerated),
             postedBy: data.postedBy as string | undefined,
@@ -422,6 +444,7 @@ export default function App() {
       setBalance(profile.balance);
       setPendingEscrowBalance(profile.pendingEscrowBalance);
       setCoins(profile.coins);
+      setActiveReferralCode('');
       setAuthModalOpen(false);
 
       if (options?.showWelcomeToast && lastAuthToastUidRef.current !== profile.id) {
@@ -443,9 +466,13 @@ export default function App() {
       if (isDisposed) return;
 
       // CRITICAL: If the visitor arrived via a referral link (?ref= / #ref=), never restore
-      // or activate any existing session automatically; clear any cached session and keep guest logged out.
+      // or activate any existing session automatically; clear any cached session and show clean Registration Form.
       if (openedWithReferralRef.current) {
         openedWithReferralRef.current = false;
+        const pendingRef = getPendingReferralCode();
+        setActiveReferralCode(pendingRef);
+        setAuthModalMode('signup');
+        setAuthModalOpen(true);
         if (fbUser) {
           setCurrentUser(null);
           setBalance(0);
@@ -708,6 +735,10 @@ export default function App() {
                   ? (data.instructions as string[])
                   : [],
                 proofPlaceholder: (data.proofPlaceholder as string) || '',
+                proofFields: Array.isArray(data.proofFields)
+                  ? (data.proofFields as MicroJob['proofFields'])
+                  : undefined,
+                customProofLabel: data.customProofLabel as string | undefined,
                 targetUrl: (data.targetUrl as string) || 'https://youtube.com',
                 isUserGenerated: Boolean(data.isUserGenerated),
                 postedBy: data.postedBy as string | undefined,
@@ -971,6 +1002,7 @@ export default function App() {
     setPendingEscrowBalance(user.pendingEscrowBalance);
     setCoins(user.coins);
     setGuestCoins(0);
+    setActiveReferralCode('');
     setAuthModalOpen(false);
     showToast(
       isNewSignup
@@ -2124,6 +2156,7 @@ export default function App() {
           blockedNoticeUser={blockedNoticeUser}
           onClearBlockedNotice={() => setBlockedNoticeUser(null)}
           onSubmitBlockedComplaint={handleSubmitBlockedUserComplaint}
+          referralCode={activeReferralCode}
         />
       )}
 

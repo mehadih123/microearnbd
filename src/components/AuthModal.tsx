@@ -43,6 +43,7 @@ interface AuthModalProps {
   onSubmitBlockedComplaint?: (name: string, phone: string, message: string) => void;
   externalError?: string;
   onClearExternalError?: () => void;
+  referralCode?: string;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -57,7 +58,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClearBlockedNotice,
   onSubmitBlockedComplaint,
   externalError = '',
-  onClearExternalError
+  onClearExternalError,
+  referralCode = ''
 }) => {
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
 
@@ -649,6 +651,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
 
             <div className="p-6 space-y-4">
+              {mode === 'signup' && referralCode && (
+                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/60 dark:to-teal-950/50 border border-emerald-200 dark:border-emerald-800/80 flex items-start gap-2.5">
+                  <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <div className="text-xs leading-relaxed">
+                    <p className="font-extrabold text-emerald-800 dark:text-emerald-200">
+                      {isBn
+                        ? `রেফারেল লিংকে নতুন রেজিস্ট্রেশন (কোড: ${referralCode})`
+                        : `Referred Registration (Code: ${referralCode})`}
+                    </p>
+                    <p className="text-emerald-700 dark:text-emerald-300 font-semibold mt-0.5">
+                      {isBn
+                        ? 'রেজিস্ট্রেশন সম্পন্ন হলেই আপনার মেইন ব্যালেন্সে সরাসরি ৳২.০০ বোনাস যোগ হবে!'
+                        : 'Complete registration to receive an instant ৳2.00 bonus in your main balance!'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <form onSubmit={handleEmailAuthSubmit} className="space-y-4">
                 {mode === 'signup' && (
                   <>

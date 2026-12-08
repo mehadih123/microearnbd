@@ -344,9 +344,11 @@ function FormattedMessageBody({ text, isUser, isBn }: { text: string; isUser: bo
 
 function BrandMLogoMark({ className = 'w-4 h-4' }: { className?: string }) {
   return (
-    <svg viewBox="96 112 320 288" fill="currentColor" aria-hidden="true" className={className}>
-      <path d="M128 348V172C128 156.536 140.536 144 156 144H174.6C184.5 144 193.6 149.2 198.7 157.7L256 253L313.3 157.7C318.4 149.2 327.5 144 337.4 144H356C371.464 144 384 156.536 384 172V348C384 361.255 373.255 372 360 372H344C330.745 372 320 361.255 320 348V242L277.6 310.6C267.7 326.6 244.3 326.6 234.4 310.6L192 242V348C192 361.255 181.255 372 168 372H152C138.745 372 128 361.255 128 348Z" />
-    </svg>
+    <img
+      src="/logo.png"
+      alt="MicroEarn"
+      className={`rounded-lg object-contain bg-[#131e2c] shrink-0 ${className}`}
+    />
   );
 }
 

@@ -600,6 +600,20 @@ async function ensureFirestoreUserProfileInternal(
           updatedAt: serverTimestamp()
         });
       }
+      if (initialCoins > 0) {
+        const initCoinTxId = sanitizeId(`TX-COIN-INIT-${uid.slice(0, 12).toUpperCase()}`);
+        batch.set(doc(db, 'transactions', initCoinTxId), {
+          id: initCoinTxId,
+          userId: uid,
+          type: 'coin_reward',
+          title: truncateStr(`টাস্ক কয়েন ব্যালেন্স (+${initialCoins} কয়েন)`, 240),
+          amount: initialCoins,
+          date: truncateStr(joinedDate, 80, 'আজ'),
+          status: 'completed',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      }
       return batch.commit();
     };
 
@@ -873,7 +887,10 @@ function assertFinitePositive(val: unknown, min: number, max: number, label: str
   return num;
 }
 
-export async function incrementFirestoreUserCoins(uid: string): Promise<void> {
+export async function incrementFirestoreUserCoins(
+  uid: string,
+  source: 'math' | 'quiz' | 'captcha' = 'math'
+): Promise<void> {
   const fbUser = auth.currentUser;
   if (!fbUser) {
     throw new Error('কয়েন সংগ্রহ করতে আগে লগইন করুন!');
@@ -883,6 +900,16 @@ export async function incrementFirestoreUserCoins(uid: string): Promise<void> {
     throw new Error('অননুমোদিত অ্যাকাউন্ট অনুরোধ!');
   }
   const userRef = doc(db, 'users', safeUid);
+  const txId = sanitizeId(
+    'TX-COIN-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(100 + Math.random() * 900)
+  );
+  const txRef = doc(db, 'transactions', txId);
+  const taskTitle =
+    source === 'quiz'
+      ? 'কুইজ জব কয়েন (+২০ কয়েন)'
+      : source === 'captcha'
+        ? 'ক্যাপচা সমাধান কয়েন (+২০ কয়েন)'
+        : 'ম্যাথ টাস্ক কয়েন (+২০ কয়েন)';
   const path = `users/${safeUid}`;
   try {
     await runTransaction(db, async transaction => {
@@ -900,6 +927,21 @@ export async function incrementFirestoreUserCoins(uid: string): Promise<void> {
       }
       transaction.update(userRef, {
         coins: currCoins + 20,
+        updatedAt: serverTimestamp()
+      });
+      transaction.set(txRef, {
+        id: txId,
+        userId: safeUid,
+        type: 'coin_reward',
+        title: truncateStr(taskTitle, 240),
+        amount: 20,
+        date: truncateStr(
+          'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
+          80,
+          'আজ'
+        ),
+        status: 'completed',
+        createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
     });

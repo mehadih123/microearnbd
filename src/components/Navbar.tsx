@@ -4,7 +4,6 @@ import {
   Bell, 
   Menu, 
   Globe, 
-  ShieldCheck,
   User
 } from 'lucide-react';
 import { NotificationItem, UserAccount, Language, AppTab } from '../types';
@@ -66,23 +65,22 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-50 w-full glass-nav pt-[env(safe-area-inset-top,0px)] transition-colors duration-300">
-      <div className="w-full px-3">
-        <div className="flex items-center justify-between min-h-[60px] py-2 gap-1.5 min-w-0">
+      <div className="w-full px-2 min-[400px]:px-3">
+        <div className="flex items-center justify-between min-h-[60px] py-2 gap-1 min-[400px]:gap-1.5 min-w-0">
           
-          {/* Brand Logo ("MicroEarn BD") */}
-          <div 
-            className="flex items-center gap-2 cursor-pointer select-none min-w-0 shrink" 
+          {/* Brand Logo ("MicroEarn") */}
+          <button
+            type="button"
+            className="flex items-center cursor-pointer select-none shrink-0 rounded-xl focus:outline-none"
             onClick={() => handleTabClick('home')}
+            aria-label="MicroEarn Home"
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-600 via-teal-500 to-cyan-400 flex items-center justify-center text-white shadow-md shadow-emerald-500/20 shrink-0">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <span className="block text-sm min-[380px]:text-base font-black tracking-tight bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 dark:from-emerald-400 dark:via-teal-300 dark:to-cyan-400 bg-clip-text text-transparent truncate">
-                MicroEarn BD
-              </span>
-            </div>
-          </div>
+            <img
+              src="/logo.png"
+              alt="MicroEarn"
+              className="h-9 w-[88px] min-[390px]:w-[104px] min-[400px]:h-10 min-[400px]:w-[116px] sm:w-[132px] rounded-xl object-cover object-center bg-[#131e2c] border border-slate-700/40 shadow-sm shrink-0"
+            />
+          </button>
 
           {/* Right Action Bar */}
           <div className="flex items-center gap-1 shrink-0">
@@ -90,7 +88,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             {/* Language Toggle */}
             <button
               onClick={onToggleLanguage}
-              className="min-h-[38px] px-2 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              className="min-h-[36px] min-[400px]:min-h-[38px] px-1.5 min-[400px]:px-2 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
               title="Change Language"
             >
               <Globe className="w-3.5 h-3.5 shrink-0" />
@@ -105,7 +103,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   setNotifDropdownOpen(!notifDropdownOpen);
                   if (!notifDropdownOpen) onMarkNotificationsRead();
                 }}
-                className="relative w-9 h-9 rounded-xl text-slate-700 hover:text-emerald-600 dark:text-slate-300 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer"
+                className="relative w-8 h-8 min-[400px]:w-9 min-[400px]:h-9 rounded-xl text-slate-700 hover:text-emerald-600 dark:text-slate-300 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer"
                 aria-label="Notifications"
               >
                 <Bell className="w-4 h-4" />
@@ -181,7 +179,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   type="button"
                   onClick={() => { playSound('click'); onOpenAuth(); }}
-                  className="min-h-[38px] flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold cursor-pointer transition-colors shadow-sm whitespace-nowrap"
+                  className="min-h-[36px] min-[400px]:min-h-[38px] flex items-center gap-1 px-2 min-[400px]:px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold cursor-pointer transition-colors shadow-sm whitespace-nowrap"
                 >
                   <User className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                   <span>{isBn ? 'লগইন' : 'Login'}</span>
@@ -189,7 +187,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   type="button"
                   onClick={() => { playSound('click'); if (onOpenRegister) onOpenRegister(); else onOpenAuth(); }}
-                  className="min-h-[38px] flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-black cursor-pointer shadow-sm transition-all active:scale-95 whitespace-nowrap"
+                  className="min-h-[36px] min-[400px]:min-h-[38px] flex items-center gap-1 px-2 min-[400px]:px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-black cursor-pointer shadow-sm transition-all active:scale-95 whitespace-nowrap"
                 >
                   <span>{isBn ? 'রেজিস্টার' : 'Sign Up'}</span>
                 </button>
@@ -202,7 +200,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 playSound('click');
                 onOpenSideDrawer();
               }}
-              className="w-9 h-9 shrink-0 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-emerald-800 dark:text-emerald-300 flex items-center justify-center transition-colors cursor-pointer border border-emerald-200 dark:border-slate-700 shadow-sm active:scale-95"
+              className="w-8 h-8 min-[400px]:w-9 min-[400px]:h-9 shrink-0 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-emerald-800 dark:text-emerald-300 flex items-center justify-center transition-colors cursor-pointer border border-emerald-200 dark:border-slate-700 shadow-sm active:scale-95"
               aria-label="Open Navigation Drawer"
             >
               <Menu className="w-5 h-5" />

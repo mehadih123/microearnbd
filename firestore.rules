@@ -1201,6 +1201,26 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy != ''
             && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy != request.auth.uid
             && exists(/databases/$(database)/documents/users/$(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy)))
+          ||
+          // 8. Atomic Task Coin Reward (+20 coins for Math / Quiz / Captcha)
+          (incoming().userId == request.auth.uid
+            && incoming().type == 'coin_reward'
+            && incoming().amount == 20
+            && incoming().status == 'completed'
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBlocked == false
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins
+                == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins + 20)
+          ||
+          // 9. New User Initial Guest Task Coins Carry-Over (credited atomically during registration)
+          (incoming().userId == request.auth.uid
+            && incoming().type == 'coin_reward'
+            && incoming().amount > 0
+            && incoming().amount <= 5000
+            && incoming().status == 'completed'
+            && !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins == incoming().amount)
         );
 
       allow update: if isVerifiedUser()

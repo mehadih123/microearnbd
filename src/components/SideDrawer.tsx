@@ -145,9 +145,11 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
           {/* Top Header */}
           <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-emerald-600 via-teal-500 to-cyan-400 text-white flex items-center justify-center font-black shadow-md shrink-0">
-                <ShieldCheck className="w-6 h-6" />
-              </div>
+              <img
+                src="/logo.png"
+                alt="MicroEarn"
+                className="w-10 h-10 rounded-2xl object-contain bg-[#131e2c] shadow-md shrink-0 border border-slate-700/40"
+              />
               <div className="min-w-0">
                 <div className="text-base font-extrabold text-slate-900 dark:text-white truncate">
                   MicroEarn BD

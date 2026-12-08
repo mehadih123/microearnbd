@@ -52,7 +52,15 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
     if (filterType === 'all') return true;
     if (filterType === 'commission') return t.type === 'resell_commission';
     if (filterType === 'job') return t.type === 'micro_job' || t.type === 'task_reward';
-    if (filterType === 'quiz') return t.type === 'quiz_reward' || t.type === 'math_reward' || t.type === 'coin_convert';
+    if (filterType === 'quiz') {
+      return (
+        t.type === 'quiz_reward' ||
+        t.type === 'math_reward' ||
+        t.type === 'captcha_reward' ||
+        t.type === 'coin_reward' ||
+        t.type === 'coin_convert'
+      );
+    }
     if (filterType === 'withdraw') return t.type === 'withdrawal' || t.type === 'withdrawal_refund';
     return true;
   });
@@ -250,7 +258,7 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
                 { id: 'all', label: 'সব' },
                 { id: 'commission', label: 'কমিশন' },
                 { id: 'job', label: 'মাইক্রো-জব' },
-                { id: 'quiz', label: 'কয়েন কনভার্ট' },
+                { id: 'quiz', label: 'কয়েন ও টাস্ক' },
                 { id: 'withdraw', label: 'উত্তোলন' },
               ].map(f => (
                 <button

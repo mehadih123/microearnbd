@@ -478,6 +478,13 @@ export default function App() {
           setBalance(0);
           setPendingEscrowBalance(0);
           setCoins(guestCoinsRef.current);
+          setTransactions([]);
+          setOrders([]);
+          setWithdrawals([]);
+          setProofs([]);
+          setFeedbacks([]);
+          setReferrals([]);
+          setSupportMessages([]);
           setAuthReady(true);
           try {
             await signOut(auth);
@@ -506,6 +513,13 @@ export default function App() {
         setBalance(0);
         setPendingEscrowBalance(0);
         setCoins(guestCoinsRef.current);
+        setTransactions([]);
+        setOrders([]);
+        setWithdrawals([]);
+        setProofs([]);
+        setFeedbacks([]);
+        setReferrals([]);
+        setSupportMessages([]);
         setAuthReady(true);
         return;
       }
@@ -574,6 +588,13 @@ export default function App() {
   useEffect(() => {
     const isGoogleUser = Boolean(auth.currentUser?.providerData?.some(p => p.providerId === 'google.com'));
     if (!authReady || !auth.currentUser || (!auth.currentUser.emailVerified && !isGoogleUser)) {
+      setTransactions([]);
+      setOrders([]);
+      setWithdrawals([]);
+      setProofs([]);
+      setFeedbacks([]);
+      setReferrals([]);
+      setSupportMessages([]);
       return;
     }
 
@@ -784,7 +805,11 @@ export default function App() {
             const list = snap.docs.map(d => {
               const data = d.data();
               const createdAtMs =
-                typeof data.createdAt?.toMillis === 'function' ? data.createdAt.toMillis() : undefined;
+                typeof data.createdAt?.toMillis === 'function'
+                  ? data.createdAt.toMillis()
+                  : d.metadata.hasPendingWrites
+                    ? Date.now()
+                    : undefined;
               return {
                 ...(data as Transaction),
                 id: (data.id as string) || d.id,
@@ -861,16 +886,22 @@ export default function App() {
         onSnapshot(
           query(collection(db, 'transactions'), where('userId', '==', uid)),
           snap => {
-            const list = snap.docs.map(d => {
-              const data = d.data();
-              const createdAtMs =
-                typeof data.createdAt?.toMillis === 'function' ? data.createdAt.toMillis() : undefined;
-              return {
-                ...(data as Transaction),
-                id: (data.id as string) || d.id,
-                createdAtMs
-              };
-            });
+            const list = snap.docs
+              .filter(d => d.data().userId === uid)
+              .map(d => {
+                const data = d.data();
+                const createdAtMs =
+                  typeof data.createdAt?.toMillis === 'function'
+                    ? data.createdAt.toMillis()
+                    : d.metadata.hasPendingWrites
+                      ? Date.now()
+                      : undefined;
+                return {
+                  ...(data as Transaction),
+                  id: (data.id as string) || d.id,
+                  createdAtMs
+                };
+              });
             list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
             setTransactions(list);
           },
@@ -889,6 +920,7 @@ export default function App() {
   useEffect(() => {
     const uid = auth.currentUser?.uid;
     if (!authReady || !currentUser?.id || !uid || currentUser.id !== uid) {
+      cleanedHistoryUidRef.current = null;
       return;
     }
     if (cleanedHistoryUidRef.current === uid) {
@@ -1514,11 +1546,14 @@ export default function App() {
   };
 
   // +20 COINS PER MATH / QUIZ / CAPTCHA & INSTANT 1,000 COINS -> ৳1.00 BDT CONVERSION
-  const awardTaskCoins = async (coinsWon: number) => {
+  const awardTaskCoins = async (
+    coinsWon: number,
+    source: 'math' | 'quiz' | 'captcha' = 'math'
+  ) => {
     const safeAmount = coinsWon > 0 ? coinsWon : 20;
     if (auth.currentUser && currentUser) {
       try {
-        await incrementFirestoreUserCoins(auth.currentUser.uid);
+        await incrementFirestoreUserCoins(auth.currentUser.uid, source);
       } catch (err: unknown) {
         playSound('error');
         const msg = err instanceof Error && err.message && !err.message.startsWith('{')
@@ -1896,7 +1931,7 @@ export default function App() {
           }}
           coins={coins}
           balance={balance}
-          onWinMathCoins={awardTaskCoins}
+          onWinMathCoins={coinsWon => awardTaskCoins(coinsWon, 'math')}
           onConvertCoins={handleConvertCoins}
           onShowToast={showToast}
           onTaskSubmitted={handleTaskSubmitted}
@@ -1914,7 +1949,7 @@ export default function App() {
           }}
           coins={coins}
           balance={balance}
-          onWinQuizCoins={awardTaskCoins}
+          onWinQuizCoins={coinsWon => awardTaskCoins(coinsWon, 'quiz')}
           onConvertCoins={handleConvertCoins}
           onShowToast={showToast}
           onTaskSubmitted={handleTaskSubmitted}
@@ -1937,7 +1972,7 @@ export default function App() {
           }}
           coins={coins}
           balance={balance}
-          onWinCaptchaCoins={awardTaskCoins}
+          onWinCaptchaCoins={coinsWon => awardTaskCoins(coinsWon, 'captcha')}
           onConvertCoins={handleConvertCoins}
           onShowToast={showToast}
           onTaskSubmitted={handleTaskSubmitted}

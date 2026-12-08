@@ -411,9 +411,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* Top Header Banner with Language & Prominent Close (X) Button */}
         <div className="p-5 bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 text-white relative shrink-0">
           <div className="flex items-start justify-between gap-2 mb-2.5">
-            <div className="w-11 h-11 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center shadow-inner shrink-0">
-              <ShieldCheck className="w-6 h-6 text-white" />
-            </div>
+            <img
+              src="/logo.png"
+              alt="MicroEarn"
+              className="w-11 h-11 rounded-2xl object-contain bg-[#131e2c] shadow-md shrink-0 border border-white/25"
+            />
 
             <div className="flex items-center gap-2 shrink-0">
               <button

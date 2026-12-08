@@ -79,9 +79,11 @@ export const Footer: React.FC<FooterProps> = ({
           {/* Brand info */}
           <div className="space-y-4">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-emerald-600 to-cyan-500 text-white flex items-center justify-center shadow-md">
-                <ShieldCheck className="w-6 h-6" />
-              </div>
+              <img
+                src="/logo.png"
+                alt="MicroEarn"
+                className="w-10 h-10 rounded-2xl object-contain bg-[#131e2c] shadow-md shrink-0 border border-slate-700/40"
+              />
               <span className="text-xl font-black bg-gradient-to-r from-emerald-600 to-cyan-600 dark:from-emerald-400 dark:to-cyan-400 bg-clip-text text-transparent">
                 MicroEarn BD
               </span>

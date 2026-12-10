@@ -4,7 +4,6 @@ import {
   FileText,
   Mail,
   Send,
-  Phone,
   MessageCircle,
   ExternalLink,
   Lock,
@@ -618,33 +617,7 @@ export const PolicyTrustModal: React.FC<PolicyTrustModalProps> = ({
                   </a>
 
                   <a
-                    href="https://wa.me/8801312839525"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => playSound('click')}
-                    className="p-4 rounded-2xl bg-slate-50 hover:bg-emerald-50 dark:bg-slate-800/70 dark:hover:bg-emerald-950/30 border border-slate-200 dark:border-slate-700 hover:border-emerald-500 transition-all flex flex-col justify-between gap-3 cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center">
-                        <Phone className="w-4 h-4" />
-                      </div>
-                      <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
-                    </div>
-                    <div>
-                      <div className="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white">
-                        হোয়াটসঅ্যাপ হেল্পলাইন
-                      </div>
-                      <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-mono mt-0.5">
-                        +880 1312-839525
-                      </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                        সরাসরি পেআউট ও রিসেলার সহায়তা
-                      </p>
-                    </div>
-                  </a>
-
-                  <a
-                    href="mailto:support@microearnbd.com"
+                    href="mailto:microearnbd.official@gmail.com"
                     onClick={() => playSound('click')}
                     className="p-4 rounded-2xl bg-slate-50 hover:bg-indigo-50 dark:bg-slate-800/70 dark:hover:bg-indigo-950/30 border border-slate-200 dark:border-slate-700 hover:border-indigo-500 transition-all flex flex-col justify-between gap-3 cursor-pointer"
                   >
@@ -656,10 +629,10 @@ export const PolicyTrustModal: React.FC<PolicyTrustModalProps> = ({
                     </div>
                     <div>
                       <div className="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white">
-                        সাপোর্ট ইমেইল
+                        অফিসিয়াল সাপোর্ট জিমেইল
                       </div>
                       <div className="text-[11px] text-indigo-600 dark:text-indigo-400 font-mono mt-0.5 break-all">
-                        support@microearnbd.com
+                        microearnbd.official@gmail.com
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                         অফিশিয়াল ও ব্যবসায়িক যোগাযোগ (১২-২৪ ঘণ্টা)

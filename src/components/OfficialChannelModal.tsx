@@ -1,14 +1,13 @@
-import React from 'react';
-import { 
-  X, 
-  Send, 
-  MessageSquare, 
-  Youtube, 
-  PhoneCall, 
-  ExternalLink, 
-  CheckCircle2, 
+import React, { useState } from 'react';
+import {
+  Send,
+  Mail,
+  Youtube,
+  ExternalLink,
+  CheckCircle2,
   Sparkles,
-  Users
+  Copy,
+  Check
 } from 'lucide-react';
 import { playSound } from '../utils/audio';
 
@@ -16,11 +15,26 @@ interface OfficialChannelModalProps {
   onClose: () => void;
 }
 
+const OFFICIAL_EMAIL = 'microearnbd.official@gmail.com';
+
 export const OfficialChannelModal: React.FC<OfficialChannelModalProps> = ({ onClose }) => {
+  const [copiedEmail, setCopiedEmail] = useState(false);
+
+  const handleCopyEmail = async () => {
+    playSound('click');
+    try {
+      await navigator.clipboard.writeText(OFFICIAL_EMAIL);
+      setCopiedEmail(true);
+      setTimeout(() => setCopiedEmail(false), 2000);
+    } catch {
+      // Clipboard blocked fallback: mailto link remains clickable
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-[70] flex items-start justify-center pt-[calc(env(safe-area-inset-top,0px)+1rem)] pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] px-3 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200 overflow-y-auto">
       <div className="relative my-auto w-full max-w-[436px] max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px))] flex flex-col bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-        
+
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 shrink-0 gap-2">
           <div className="flex items-center gap-2.5">
@@ -70,9 +84,9 @@ export const OfficialChannelModal: React.FC<OfficialChannelModalProps> = ({ onCl
             </ul>
           </div>
 
-          {/* Social Links */}
+          {/* Official Channels (Telegram, Official Gmail Support, YouTube) */}
           <div className="space-y-2.5">
-            
+
             {/* Telegram Channel */}
             <a
               href="https://t.me"
@@ -91,23 +105,51 @@ export const OfficialChannelModal: React.FC<OfficialChannelModalProps> = ({ onCl
               <ExternalLink className="w-4 h-4 opacity-80" />
             </a>
 
-            {/* WhatsApp Community */}
-            <a
-              href="https://whatsapp.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => playSound('click')}
-              className="flex items-center justify-between p-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm shadow-md transition-all group cursor-pointer"
-            >
-              <div className="flex items-center gap-3">
-                <MessageSquare className="w-5 h-5 group-hover:scale-110 transition-transform" />
-                <div>
-                  <div>অফিসিয়াল হোয়াটসঅ্যাপ গ্রুপ</div>
-                  <div className="text-[10px] font-normal opacity-90">সরাসরি রিসেলিং সাপোর্ট ও আলোচনা</div>
+            {/* Official Gmail Support */}
+            <div className="flex items-center justify-between gap-2 p-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm shadow-md transition-all">
+              <a
+                href={`mailto:${OFFICIAL_EMAIL}`}
+                onClick={() => playSound('click')}
+                className="flex items-center gap-3 min-w-0 flex-1 group"
+              >
+                <Mail className="w-5 h-5 shrink-0 group-hover:scale-110 transition-transform" />
+                <div className="min-w-0">
+                  <div>অফিসিয়াল জিমেইল সাপোর্ট</div>
+                  <div className="text-[11px] font-mono font-semibold opacity-95 truncate">
+                    {OFFICIAL_EMAIL}
+                  </div>
                 </div>
+              </a>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCopyEmail}
+                  className="px-2.5 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                  title="ইমেইল কপি করুন"
+                >
+                  {copiedEmail ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>কপি হয়েছে</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>কপি</span>
+                    </>
+                  )}
+                </button>
+                <a
+                  href={`mailto:${OFFICIAL_EMAIL}`}
+                  onClick={() => playSound('click')}
+                  className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white transition-colors"
+                  aria-label="Send email"
+                  title="ইমেইল পাঠান"
+                >
+                  <ExternalLink className="w-4 h-4 opacity-90" />
+                </a>
               </div>
-              <ExternalLink className="w-4 h-4 opacity-80" />
-            </a>
+            </div>
 
             {/* YouTube Channel */}
             <a
@@ -130,7 +172,13 @@ export const OfficialChannelModal: React.FC<OfficialChannelModalProps> = ({ onCl
           </div>
 
           <div className="pt-2 text-center text-xs text-slate-400">
-            জরুরি হেল্পলাইন: <strong className="text-slate-700 dark:text-slate-300">01700-000000</strong> (সকাল ১০টা - রাত ১০টা)
+            অফিসিয়াল সাপোর্ট ইমেইল:{' '}
+            <a
+              href={`mailto:${OFFICIAL_EMAIL}`}
+              className="font-bold font-mono text-slate-700 dark:text-slate-300 hover:text-indigo-500 underline"
+            >
+              {OFFICIAL_EMAIL}
+            </a>
           </div>
         </div>
 

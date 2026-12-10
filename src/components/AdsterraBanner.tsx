@@ -909,20 +909,24 @@ interface TaskSubmissionAdModalProps {
   onClose: () => void;
   adsConfig: AdsConfig;
   language?: Language;
+  totalAdsToShow?: number;
 }
 
 const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
   isOpen,
   onClose,
   adsConfig,
-  language = 'bn'
+  language = 'bn',
+  totalAdsToShow = 1
 }) => {
   const isBn = language === 'bn';
   const unit = useMemo(() => resolveTaskSubmissionAdUnit(adsConfig), [adsConfig]);
+  const totalCount = Math.max(1, Math.min(20, Math.floor(totalAdsToShow || 1)));
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const hasContentRef = useRef<boolean>(false);
   const [openInstance, setOpenInstance] = useState<number>(0);
+  const [currentAdIndex, setCurrentAdIndex] = useState<number>(1);
   const [phase, setPhase] = useState<AdRenderPhase>('loading');
   const [frameHeight, setFrameHeight] = useState<number>(unit?.initialHeight ?? 250);
   const [secondsLeft, setSecondsLeft] = useState<number>(2);
@@ -930,13 +934,14 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
   useEffect(() => {
     if (!isOpen || !unit) return;
     hasContentRef.current = false;
+    setCurrentAdIndex(1);
     setOpenInstance(n => n + 1);
     setPhase('loading');
     setFrameHeight(unit.initialHeight);
     setSecondsLeft(2);
   }, [isOpen, unit?.slotKey, unit?.code, unit?.initialHeight]);
 
-  // Brief 2-second grace delay before enabling Close / Continue
+  // Brief 2-second grace delay before enabling Close / Continue / Next Ad
   useEffect(() => {
     if (!isOpen || !unit || secondsLeft <= 0) return;
     const timer = setTimeout(() => {
@@ -945,7 +950,7 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
     return () => clearTimeout(timer);
   }, [isOpen, unit, secondsLeft]);
 
-  const frameId = unit ? `task-ad-${unit.slotKey}-${openInstance}` : 'task-ad-none';
+  const frameId = unit ? `task-ad-${unit.slotKey}-${openInstance}-n${currentAdIndex}` : 'task-ad-none';
 
   const frameSrc = useMemo(() => {
     if (!isOpen || !unit) return '';
@@ -957,6 +962,20 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
     );
     return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
   }, [isOpen, unit, frameId]);
+
+  const handleNextOrClose = () => {
+    if (secondsLeft > 0) return;
+    if (currentAdIndex < totalCount && unit) {
+      hasContentRef.current = false;
+      setCurrentAdIndex(prev => prev + 1);
+      setOpenInstance(n => n + 1);
+      setPhase('loading');
+      setFrameHeight(unit.initialHeight);
+      setSecondsLeft(2);
+      return;
+    }
+    onClose();
+  };
 
   useEffect(() => {
     if (!isOpen || !unit) return;
@@ -1036,6 +1055,7 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
   const canClose = secondsLeft === 0;
   const isCollapsing = phase === 'collapsing';
   const isLoaded = phase === 'loaded';
+  const hasMoreAds = currentAdIndex < totalCount;
 
   return (
     <div
@@ -1054,13 +1074,19 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
         {/* Top Bar */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-200/70 dark:bg-slate-800 text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-            {isBn ? 'Sponsored / বিজ্ঞাপন' : 'Sponsored / Advertisement'}
+            {totalCount > 1
+              ? isBn
+                ? `Sponsored / বিজ্ঞাপন (${currentAdIndex}/${totalCount})`
+                : `Sponsored / Ad (${currentAdIndex}/${totalCount})`
+              : isBn
+                ? 'Sponsored / বিজ্ঞাপন'
+                : 'Sponsored / Advertisement'}
           </span>
 
           <button
             type="button"
             disabled={!canClose}
-            onClick={onClose}
+            onClick={handleNextOrClose}
             className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${
               canClose
                 ? 'bg-slate-200/80 hover:bg-rose-600 text-slate-700 hover:text-white dark:bg-slate-800 dark:hover:bg-rose-600 dark:text-slate-200 cursor-pointer'
@@ -1098,12 +1124,12 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
           </div>
         </div>
 
-        {/* Footer Continue / Close Button */}
+        {/* Footer Continue / Next / Close Button */}
         <div className="px-4 pb-4 pt-1">
           <button
             type="button"
             disabled={!canClose}
-            onClick={onClose}
+            onClick={handleNextOrClose}
             className={`w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold transition-all ${
               canClose
                 ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm cursor-pointer'
@@ -1111,9 +1137,13 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
             }`}
           >
             {canClose
-              ? isBn
-                ? 'চালিয়ে যান / বন্ধ করুন (Continue)'
-                : 'Continue / Close'
+              ? hasMoreAds
+                ? isBn
+                  ? `পরবর্তী বিজ্ঞাপন দেখুন (${currentAdIndex}/${totalCount}) →`
+                  : `Next Ad (${currentAdIndex}/${totalCount}) →`
+                : isBn
+                  ? 'চালিয়ে যান / বন্ধ করুন (Continue)'
+                  : 'Continue / Close'
               : isBn
                 ? `অপেক্ষা করুন (${secondsLeft} সেকেন্ড)...`
                 : `Please wait (${secondsLeft}s)...`}

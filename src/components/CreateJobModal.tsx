@@ -42,7 +42,6 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
   // Dynamic proof requirements selection
   const [reqScreenshot, setReqScreenshot] = useState(true);
   const [reqUsername, setReqUsername] = useState(true);
-  const [reqTrxId, setReqTrxId] = useState(false);
   const [reqComment, setReqComment] = useState(false);
   const [customProofNote, setCustomProofNote] = useState('');
   
@@ -63,10 +62,10 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
   const rewardPerWorker = rewardPerWorkerInput.trim() !== '' && Number.isFinite(parsedReward) && parsedReward > 0 ? parsedReward : 0;
   const workerCount = workerCountInput.trim() !== '' && Number.isFinite(parsedWorkers) && parsedWorkers > 0 ? Math.floor(parsedWorkers) : 0;
 
-  // Calculations: Strictly 8% Platform Verification Fee
-  const workerTotal = Math.round(rewardPerWorker * workerCount * 100) / 100;
-  const platformFee = Math.ceil(workerTotal * 0.08); // Strictly 8% fee
-  const totalPayable = Math.round((workerTotal + platformFee) * 100) / 100;
+  // Calculations: Strictly 15% Platform Verification Fee
+  const workerTotal = Number((rewardPerWorker * workerCount).toFixed(2));
+  const platformFee = Number((workerTotal * 0.15).toFixed(2));
+  const totalPayable = Number((workerTotal + platformFee).toFixed(2));
 
   const currentMinReward = MIN_WORKER_REWARD;
 
@@ -75,7 +74,6 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
     const parts: string[] = [];
     if (reqScreenshot) parts.push(isBn ? 'কাজের চূড়ান্ত স্ক্রিনশট' : 'Task screenshot');
     if (reqUsername) parts.push(isBn ? 'ইউজারনেম/চ্যানেল নাম' : 'Username / profile name');
-    if (reqTrxId) parts.push(isBn ? 'লেনদেন TrxID' : 'Transaction ID');
     if (reqComment) parts.push(isBn ? 'করা কমেন্ট/মন্তব্য' : 'Comment text');
     if (customProofNote.trim()) parts.push(customProofNote.trim());
     return parts.length > 0 ? parts.join(' + ') : (isBn ? 'কাজের যথার্থ প্রমাণ' : 'Valid proof of work');
@@ -136,23 +134,21 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
       if (
         !reqScreenshot &&
         !reqUsername &&
-        !reqTrxId &&
         !reqComment &&
         !customProofNote.trim()
       ) {
         setError(
           isBn
-            ? 'ওয়ার্কারের জন্য অন্তত একটি প্রমাণের ধরন নির্বাচন করুন বা কাস্টম নোট লিখুন'
+            ? 'ওয়ার্কারের জন্য অন্তত একটি প্রমাণের ধরন নির্বাচন করুন বা কাস্টম প্রমাণ লিখুন'
             : 'Please select at least one proof requirement or write a custom proof note'
         );
         playSound('error');
         return;
       }
 
-      const selectedProofFields: Array<'screenshot' | 'username' | 'trxId' | 'comment'> = [];
+      const selectedProofFields: Array<'screenshot' | 'username' | 'comment'> = [];
       if (reqScreenshot) selectedProofFields.push('screenshot');
       if (reqUsername) selectedProofFields.push('username');
-      if (reqTrxId) selectedProofFields.push('trxId');
       if (reqComment) selectedProofFields.push('comment');
       const cleanCustomProof = customProofNote.trim();
 
@@ -385,15 +381,6 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
                 <label className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={reqTrxId}
-                    onChange={(e) => setReqTrxId(e.target.checked)}
-                    className="accent-emerald-600 w-4 h-4 rounded"
-                  />
-                  <span className="text-slate-700 dark:text-slate-300 font-medium">{isBn ? 'লেনদেন TrxID' : 'Transaction ID'}</span>
-                </label>
-                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer">
-                  <input
-                    type="checkbox"
                     checked={reqComment}
                     onChange={(e) => setReqComment(e.target.checked)}
                     className="accent-emerald-600 w-4 h-4 rounded"
@@ -402,13 +389,19 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
                 </label>
               </div>
 
-              <div>
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  {isBn
+                    ? 'অতিরিক্ত কাস্টম প্রমাণ (ঐচ্ছিক — ওয়ার্কার ফর্মে আলাদা ইনপুট ফিল্ড হিসেবে দেখানো হবে)'
+                    : 'Additional Custom Proof (Optional — renders as an extra input field for workers)'}
+                </label>
                 <input
                   type="text"
+                  maxLength={250}
                   value={customProofNote}
                   onChange={(e) => setCustomProofNote(e.target.value)}
-                  placeholder={isBn ? 'অতিরিক্ত কোনো প্রমাণ চাইলে লিখুন (ঐচ্ছিক)...' : 'Additional proof note (optional)...'}
-                  className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none"
+                  placeholder={isBn ? 'যেমন: আপনার প্রোফাইল লিংক বা জিমেইল আইডি দিন...' : 'e.g. Paste your profile link or email address...'}
+                  className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
 
@@ -453,14 +446,14 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
               </div>
             </div>
 
-            {/* Total Budget Breakdown (8% Verification Fee) */}
+            {/* Total Budget Breakdown (15% Verification Fee) */}
             <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 text-xs sm:text-sm space-y-1.5">
               <div className="flex justify-between text-slate-600 dark:text-slate-300">
                 <span>ওয়ার্কার খরচ ({workerCount} × ৳{rewardPerWorker}):</span>
                 <span className="font-semibold text-slate-800 dark:text-slate-200 tabular-nums">৳{workerTotal} BDT</span>
               </div>
               <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                <span>প্ল্যাটফর্ম ভেরিফিকেশন ফি (৮%):</span>
+                <span>প্ল্যাটফর্ম ভেরিফিকেশন ফি (১৫%):</span>
                 <span className="font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">৳{platformFee} BDT</span>
               </div>
               <div className="flex justify-between font-black text-slate-900 dark:text-white pt-1.5 border-t border-slate-200 dark:border-slate-700 text-sm sm:text-base">

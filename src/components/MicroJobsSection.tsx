@@ -597,16 +597,20 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
                           <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                             {activeJob.customProofLabel.trim()} *
                           </label>
-                          <input
-                            type="text"
+                          <textarea
+                            rows={2}
                             required
-                            placeholder={activeJob.customProofLabel.trim()}
+                            placeholder={
+                              isBn
+                                ? `এখানে আপনার প্রমাণ লিখুন: ${activeJob.customProofLabel.trim()}`
+                                : `Enter required proof: ${activeJob.customProofLabel.trim()}`
+                            }
                             value={customProofText}
                             onChange={(e) => {
                               setCustomProofText(e.target.value);
                               if (proofError) setProofError(null);
                             }}
-                            className="w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
+                            className="w-full px-3.5 py-2.5 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
                           />
                         </div>
                       )}

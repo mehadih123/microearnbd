@@ -5,8 +5,6 @@ import {
   Phone, 
   Award, 
   ShieldCheck, 
-  Coins, 
-  RefreshCw,
   KeyRound,
   Lock,
   CheckCircle2,
@@ -27,7 +25,6 @@ interface UserProfileModalProps {
   balance: number;
   coins: number;
   currentUser?: UserAccount | null;
-  onConvertCoins: () => void;
   onOpenPolicyPage?: (page: PolicyPageType) => void;
   onClose: () => void;
 }
@@ -36,7 +33,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   balance,
   coins,
   currentUser,
-  onConvertCoins,
   onOpenPolicyPage,
   onClose
 }) => {
@@ -181,30 +177,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 {coins.toLocaleString('bn-BD')}
               </div>
             </div>
-          </div>
-
-          {/* Instant 1,000 Coin Conversion Action */}
-          <div className="mb-5 p-3.5 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Coins className="w-5 h-5 text-amber-500 shrink-0" />
-              <div className="text-xs">
-                <span className="font-bold text-slate-800 dark:text-slate-200 block">কয়েন কনভার্ট (১,০০০ কয়েন = ৳১.০০)</span>
-                <span className="text-[11px] text-slate-500">তাৎক্ষণিক মূল ওয়ালেটে টাকা যোগ করুন</span>
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={coins < 1000}
-              onClick={() => { playSound('click'); onConvertCoins(); }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shrink-0 ${
-                coins >= 1000
-                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer shadow-sm'
-                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
-              }`}
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>কনভার্ট করুন</span>
-            </button>
           </div>
 
           {/* User Details (Zero Referral Clutter) */}

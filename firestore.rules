@@ -173,7 +173,7 @@ service cloud.firestore {
         && (!('titleEn' in data) || (data.titleEn is string && data.titleEn.size() <= 240))
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
         && data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 64
-        && data.reward is number && data.reward >= 1 && data.reward <= 100000
+        && data.reward is number && data.reward >= 0.1 && data.reward <= 100000
         && data.estimatedTime is string && data.estimatedTime.size() >= 1 && data.estimatedTime.size() <= 64
         && data.completedSlots is int && data.completedSlots >= 0 && data.completedSlots <= 1000000
         && data.totalSlots is int && data.totalSlots >= 1 && data.totalSlots <= 1000000
@@ -190,7 +190,7 @@ service cloud.firestore {
           && (data.proofFields.size() < 3 || (data.proofFields[2] is string && data.proofFields[2] in ['screenshot', 'username', 'trxId', 'comment']))
           && (data.proofFields.size() < 4 || (data.proofFields[3] is string && data.proofFields[3] in ['screenshot', 'username', 'trxId', 'comment']))
         ))
-        && (!('customProofLabel' in data) || (data.customProofLabel is string && data.customProofLabel.size() <= 200))
+        && (!('customProofLabel' in data) || (data.customProofLabel is string && data.customProofLabel.size() <= 250))
         && data.targetUrl is string && data.targetUrl.size() >= 1 && data.targetUrl.size() <= 500
         && (!('isUserGenerated' in data) || data.isUserGenerated is bool)
         && (!('postedBy' in data) || (data.postedBy is string && data.postedBy.size() <= 100))
@@ -432,7 +432,7 @@ service cloud.firestore {
           'socialBarEnabled', 'socialBarCode',
           'popunderEnabled', 'popunderCode',
           'visibleBoxes',
-          'taskAdInterval', 'taskAdSlot',
+          'taskAdInterval', 'taskAdSlot', 'quizAdCount',
           'updatedBy', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -471,6 +471,7 @@ service cloud.firestore {
           data.taskAdSlot.size() <= 32 &&
           data.taskAdSlot in ['banner300x250', 'banner468x60', 'banner160x300', 'banner160x600', 'banner320x50', 'banner728x90', 'nativeBanner']
         ))
+        && (!('quizAdCount' in data) || (data.quizAdCount is int && data.quizAdCount >= 0 && data.quizAdCount <= 20))
         && isValidId(data.updatedBy)
         && data.updatedAt is timestamp;
     }
@@ -584,15 +585,7 @@ service cloud.firestore {
         && isValidUserProfile(incoming())
         && incoming().uid == request.auth.uid
         && (incoming().role == 'user' || (isBootstrappedAdmin() && incoming().role == 'admin'))
-        && (
-          incoming().balance == 0 ||
-          (incoming().balance == 2
-            && 'referredBy' in incoming()
-            && incoming().referredBy is string
-            && incoming().referredBy != ''
-            && incoming().referredBy != userId
-            && exists(/databases/$(database)/documents/users/$(incoming().referredBy)))
-        )
+        && incoming().balance == 0
         && incoming().pendingEscrowBalance == 0
         && incoming().coins <= 5000
         && incoming().isBlocked == false
@@ -754,8 +747,8 @@ service cloud.firestore {
 
       // Allow verified owner to delete their own account (unless admin) or admin cleanup
       allow delete: if isVerifiedUser() && (
-        (isOwner(userId) && existing().role != 'admin') ||
-        (isAdmin() && existing().role != 'admin' && existing().uid != request.auth.uid)
+        (isOwner(userId) && (!('role' in existing()) || existing().role != 'admin')) ||
+        (isAdmin() && (!('role' in existing()) || existing().role != 'admin') && existing().uid != request.auth.uid)
       );
 
       // Subcollection: Isolated Private PII
@@ -873,7 +866,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isAdmin()
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'completedSlots', 'title', 'reward', 'totalSlots', 'updatedAt'
+          'status', 'completedSlots', 'title', 'reward', 'totalSlots', 'totalBudget', 'updatedAt'
         ]);
 
       allow delete: if isVerifiedUser() && isValidId(jobId) && isAdmin();
@@ -1188,21 +1181,7 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.status == 'approved_auto'
             && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.payoutTransactionId == transactionId)
           ||
-          // 7. New Referred User Joining Bonus (+2 BDT credited atomically during registration)
-          (incoming().userId == request.auth.uid
-            && incoming().type == 'referral_bonus'
-            && incoming().amount == 2
-            && incoming().status == 'completed'
-            && !exists(/databases/$(database)/documents/users/$(request.auth.uid))
-            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
-            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance == 2
-            && 'referredBy' in getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data
-            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy is string
-            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy != ''
-            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy != request.auth.uid
-            && exists(/databases/$(database)/documents/users/$(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy)))
-          ||
-          // 8. Atomic Task Coin Reward (+20 coins for Math / Quiz / Captcha)
+          // 7. Atomic Task Coin Reward (+20 coins for Math / Quiz / Captcha)
           (incoming().userId == request.auth.uid
             && incoming().type == 'coin_reward'
             && incoming().amount == 20
@@ -1419,7 +1398,7 @@ service cloud.firestore {
               'socialBarEnabled', 'socialBarCode',
               'popunderEnabled', 'popunderCode',
               'visibleBoxes',
-              'taskAdInterval', 'taskAdSlot',
+              'taskAdInterval', 'taskAdSlot', 'quizAdCount',
               'updatedBy', 'updatedAt'
             ]))
           ||
@@ -1586,41 +1565,50 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/transactions/$(incoming().payoutTransactionId)).data.userId == incoming().referrerId)
         );
 
-      allow update: if isVerifiedUser()
-        && isValidId(referredUserId)
-        && isValidReferralRecord(incoming())
-        && incoming().id == existing().id
-        && incoming().referrerId == existing().referrerId
-        && incoming().referredUserId == existing().referredUserId
-        && incoming().deviceHash == existing().deviceHash
-        && incoming().deviceMarkerId == existing().deviceMarkerId
-        && incoming().bonusAmount == existing().bonusAmount
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isAdmin()
-        && existing().status == 'flagged_pending'
-        && existing().bonusCredited == false
-        && (
-          (incoming().status == 'approved_admin'
-            && incoming().bonusCredited == true
-            && 'payoutTransactionId' in incoming()
-            && 'reviewedBy' in incoming()
-            && incoming().reviewedBy == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'bonusCredited', 'payoutTransactionId', 'reviewedBy', 'updatedAt'
-            ]))
-          ||
-          (incoming().status == 'rejected'
-            && incoming().bonusCredited == false
-            && 'rejectReason' in incoming()
-            && 'reviewedBy' in incoming()
-            && incoming().reviewedBy == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'bonusCredited', 'rejectReason', 'reviewedBy', 'updatedAt'
-            ]))
-        );
+      allow update: if false;
 
       allow delete: if false;
+    }
+
+    // =========================================================================
+    // COLLECTION 18 & 19: /emailRegistry & /phoneRegistry (1 Email & 1 Phone Max)
+    // =========================================================================
+    function isValidUniqueRegistryEntry(data) {
+      return data.keys().hasAll(['id', 'uid', 'createdAt'])
+        && data.keys().hasOnly(['id', 'uid', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.createdAt is timestamp;
+    }
+
+    match /emailRegistry/{keyId} {
+      allow get: if isValidId(keyId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(keyId)
+        && isValidUniqueRegistryEntry(incoming())
+        && incoming().id == keyId
+        && incoming().createdAt == request.time
+        && (incoming().uid == request.auth.uid || isAdmin());
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(keyId)
+        && (existing().uid == request.auth.uid || isAdmin());
+    }
+
+    match /phoneRegistry/{keyId} {
+      allow get: if isValidId(keyId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(keyId)
+        && isValidUniqueRegistryEntry(incoming())
+        && incoming().id == keyId
+        && incoming().createdAt == request.time
+        && (incoming().uid == request.auth.uid || isAdmin());
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(keyId)
+        && (existing().uid == request.auth.uid || isAdmin());
     }
   }
 }

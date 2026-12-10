@@ -5,7 +5,9 @@ import {
   User,
   deleteUser,
   reauthenticateWithCredential,
-  EmailAuthProvider
+  reauthenticateWithPopup,
+  EmailAuthProvider,
+  signOut
 } from 'firebase/auth';
 import {
   getFirestore,
@@ -47,8 +49,7 @@ import {
   AdBoxKey,
   TaskAdSlotKey,
   AiSupportProvider,
-  AiSupportAdminConfig,
-  ReferralRecord
+  AiSupportAdminConfig
 } from './types';
 import {
   computeDeviceFingerprintHash,
@@ -405,21 +406,30 @@ export function formatFirebaseAuthErrorMessage(err: unknown, isBn: boolean): str
   const rawMsg = err instanceof Error ? err.message : String(err || '');
   const lowerMsg = rawMsg.toLowerCase();
 
+  if (rawMsg === 'DUPLICATE_EMAIL_ACCOUNT' || code === 'auth/email-already-in-use') {
+    return isBn
+      ? 'এই ইমেইল ঠিকানা দিয়ে ইতিমধ্যে একটি অ্যাকাউন্ট তৈরি করা হয়েছে। অনুগ্রহ করে লগইন করুন অথবা অন্য ইমেইল ব্যবহার করুন।'
+      : 'An account is already registered with this email address. Please sign in or use another email.';
+  }
+  if (rawMsg === 'DUPLICATE_PHONE_ACCOUNT') {
+    return isBn
+      ? 'এই মোবাইল নম্বর দিয়ে ইতিমধ্যে একটি অ্যাকাউন্ট নিবন্ধিত রয়েছে। একটি মোবাইল নম্বর দিয়ে সর্বোচ্চ ১টি অ্যাকাউন্টই খোলা যাবে।'
+      : 'An account is already registered with this phone number. Maximum 1 account per phone number.';
+  }
   if (code === 'auth/user-not-found') {
-    return isBn ? 'এই জিমেইলে কোনো একাউন্ট নেই' : 'No account found for this Gmail/Email.';
+    return isBn
+      ? 'এই ইমেইল ঠিকানায় কোনো অ্যাকাউন্ট পাওয়া যায়নি। সঠিক ইমেইল দিন অথবা নতুন অ্যাকাউন্ট রেজিস্টার করুন।'
+      : 'No account found for this email address. Please check or sign up.';
   }
   if (code === 'auth/wrong-password') {
-    return isBn ? 'আপনার সঠিক পিন দিয়ে প্রবেশ করুন' : 'Please enter your correct PIN/password.';
+    return isBn
+      ? 'পাসওয়ার্ডটি ভুল হয়েছে! অনুগ্রহ করে সঠিক পাসওয়ার্ড দিয়ে আবার চেষ্টা করুন।'
+      : 'Incorrect password! Please enter the right password and try again.';
   }
   if (code === 'auth/user-disabled') {
     return isBn
       ? 'এই অ্যাকাউন্টটি নিষ্ক্রিয় করা হয়েছে। সাপোর্টে যোগাযোগ করুন।'
       : 'This account has been disabled. Please contact support.';
-  }
-  if (code === 'auth/email-already-in-use') {
-    return isBn
-      ? 'এই জিমেইল ঠিকানায় ইতিমধ্যে অ্যাকাউন্ট রয়েছে! লগইন করুন অথবা Google দিয়ে প্রবেশ করুন।'
-      : 'Email already registered! Please sign in.';
   }
   if (code === 'auth/weak-password') {
     return isBn
@@ -482,8 +492,8 @@ export function formatFirebaseAuthErrorMessage(err: unknown, isBn: boolean): str
   }
   if (lowerMsg.includes('missing or insufficient permissions') || lowerMsg.includes('permission-denied')) {
     return isBn
-      ? 'অ্যাকাউন্ট প্রোফাইল ডেটাবেসে সংরক্ষণ করতে পারমিশন সমস্যা হয়েছে। অনুগ্রহ করে পেজ রিফ্রেশ করে আবার Google লগইন করুন।'
-      : 'Could not save user profile due to a permission check. Please refresh and try Google Sign-In again.';
+      ? 'তথ্য সংরক্ষণ করতে সাময়িক সমস্যা হয়েছে। অনুগ্রহ করে পেজ রিফ্রেশ করে আবার চেষ্টা করুন।'
+      : 'Could not save user profile due to a permission check. Please refresh and try again.';
   }
   if (isOfflineOrUnavailableError(err)) {
     return isBn
@@ -493,6 +503,157 @@ export function formatFirebaseAuthErrorMessage(err: unknown, isBn: boolean): str
   return isBn
     ? 'অথেনটিকেশন সম্পন্ন করা যায়নি। তথ্য যাচাই করে আবার চেষ্টা করুন।'
     : 'Authentication failed. Please verify your details and try again.';
+}
+
+// ============================================================================
+// UNIQUE EMAIL & PHONE REGISTRY (MAX 1 ACCOUNT PER EMAIL & 1 PER PHONE)
+// ============================================================================
+export function normalizeUniqueEmail(email: string): string {
+  return (email || '').trim().toLowerCase();
+}
+
+export function normalizeUniquePhone(phone: string): string {
+  const digits = (phone || '').replace(/\D/g, '');
+  if (digits.startsWith('8801') && digits.length === 13) {
+    return '0' + digits.slice(3);
+  }
+  return digits;
+}
+
+async function hashUniqueIdentifier(prefix: 'email' | 'phone', normalizedValue: string): Promise<string> {
+  const input = `${prefix}:${normalizedValue}`;
+  if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {
+    const data = new TextEncoder().encode(input);
+    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(hashBuffer))
+      .map(b => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b);
+  }
+  return `${prefix}_${(h1 >>> 0).toString(16)}_${(h2 >>> 0).toString(16)}`;
+}
+
+export async function checkUniqueAccountAvailability(
+  email: string,
+  phone: string
+): Promise<{ emailTaken: boolean; phoneTaken: boolean }> {
+  const normEmail = normalizeUniqueEmail(email);
+  const normPhone = normalizeUniquePhone(phone);
+
+  let emailTaken = false;
+  let phoneTaken = false;
+
+  if (normEmail) {
+    try {
+      const emailKey = await hashUniqueIdentifier('email', normEmail);
+      const emailSnap = await getDoc(doc(db, 'emailRegistry', emailKey));
+      emailTaken = emailSnap.exists();
+    } catch {
+      emailTaken = false;
+    }
+  }
+
+  if (normPhone && normPhone.length >= 6) {
+    try {
+      const phoneKey = await hashUniqueIdentifier('phone', normPhone);
+      const phoneSnap = await getDoc(doc(db, 'phoneRegistry', phoneKey));
+      phoneTaken = phoneSnap.exists();
+    } catch {
+      phoneTaken = false;
+    }
+  }
+
+  return { emailTaken, phoneTaken };
+}
+
+export async function checkEmailExistsInRegistry(email: string): Promise<boolean | null> {
+  const normEmail = normalizeUniqueEmail(email);
+  if (!normEmail) return false;
+  try {
+    const emailKey = await hashUniqueIdentifier('email', normEmail);
+    const snap = await getDoc(doc(db, 'emailRegistry', emailKey));
+    return snap.exists();
+  } catch {
+    return null;
+  }
+}
+
+async function registerUserUniqueIdentifiers(
+  uid: string,
+  email: string,
+  phone: string,
+  enforcePhoneUniqueness = false
+): Promise<void> {
+  const normEmail = normalizeUniqueEmail(email);
+  const normPhone = normalizeUniquePhone(phone);
+
+  if (normEmail) {
+    try {
+      const emailKey = await hashUniqueIdentifier('email', normEmail);
+      const emailRef = doc(db, 'emailRegistry', emailKey);
+      const emailSnap = await getDoc(emailRef);
+      if (!emailSnap.exists()) {
+        await setDoc(emailRef, {
+          id: emailKey,
+          uid,
+          createdAt: serverTimestamp()
+        });
+      }
+    } catch {
+      // Ignore non-fatal registry backfill errors
+    }
+  }
+
+  if (normPhone && normPhone.length >= 6) {
+    const phoneKey = await hashUniqueIdentifier('phone', normPhone);
+    const phoneRef = doc(db, 'phoneRegistry', phoneKey);
+    const phoneSnap = await getDoc(phoneRef);
+    if (phoneSnap.exists()) {
+      if (enforcePhoneUniqueness && phoneSnap.data()?.uid !== uid) {
+        throw new Error('DUPLICATE_PHONE_ACCOUNT');
+      }
+    } else {
+      try {
+        await setDoc(phoneRef, {
+          id: phoneKey,
+          uid,
+          createdAt: serverTimestamp()
+        });
+      } catch (err) {
+        if (enforcePhoneUniqueness) {
+          throw err;
+        }
+      }
+    }
+  }
+}
+
+let legacyRegistrySyncedThisSession = false;
+
+export async function syncLegacyUniqueRegistriesForAdmin(usersList: UserAccount[]): Promise<void> {
+  if (legacyRegistrySyncedThisSession) {
+    return;
+  }
+  if (!auth.currentUser || !isAuthorizedAdminUser(auth.currentUser)) {
+    return;
+  }
+  legacyRegistrySyncedThisSession = true;
+  try {
+    for (const u of usersList) {
+      if (!u.id) continue;
+      if (u.email || u.phone) {
+        await registerUserUniqueIdentifiers(u.id, u.email || '', u.phone || '', false);
+      }
+    }
+  } catch {
+    legacyRegistrySyncedThisSession = false;
+  }
 }
 
 // ============================================================================
@@ -556,7 +717,43 @@ async function ensureFirestoreUserProfileInternal(
       resolvedReferrer = await resolveReferrerLookup(cleanRefInput, uid, refCode);
     }
     const validReferrerId = resolvedReferrer ? resolvedReferrer.referrerId : '';
-    const startingBalance = validReferrerId ? 2 : 0;
+    const startingBalance = 0;
+
+    const normEmail = normalizeUniqueEmail(safeEmail);
+    const normPhone = normalizeUniquePhone(cleanPhone);
+    const emailKey = normEmail ? await hashUniqueIdentifier('email', normEmail) : '';
+    const phoneKey = normPhone && normPhone.length >= 6 ? await hashUniqueIdentifier('phone', normPhone) : '';
+
+    let emailRegistryExistsForSameUid = false;
+    let phoneRegistryExistsForSameUid = false;
+
+    if (emailKey) {
+      try {
+        const eSnap = await getDoc(doc(db, 'emailRegistry', emailKey));
+        if (eSnap.exists()) {
+          if (eSnap.data()?.uid !== uid) {
+            throw new Error('DUPLICATE_EMAIL_ACCOUNT');
+          }
+          emailRegistryExistsForSameUid = true;
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message === 'DUPLICATE_EMAIL_ACCOUNT') throw err;
+      }
+    }
+
+    if (phoneKey) {
+      try {
+        const pSnap = await getDoc(doc(db, 'phoneRegistry', phoneKey));
+        if (pSnap.exists()) {
+          if (pSnap.data()?.uid !== uid) {
+            throw new Error('DUPLICATE_PHONE_ACCOUNT');
+          }
+          phoneRegistryExistsForSameUid = true;
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message === 'DUPLICATE_PHONE_ACCOUNT') throw err;
+      }
+    }
 
     const createProfilePayload = () => {
       const batch = writeBatch(db);
@@ -586,18 +783,18 @@ async function ensureFirestoreUserProfileInternal(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
-      if (validReferrerId) {
-        const joinTxId = sanitizeId(`TX-JOIN-${uid.slice(0, 12).toUpperCase()}`);
-        batch.set(doc(db, 'transactions', joinTxId), {
-          id: joinTxId,
-          userId: uid,
-          type: 'referral_bonus',
-          title: truncateStr('রেফারেল জয়েনিং বোনাস (+৳২)', 240),
-          amount: 2,
-          date: truncateStr(joinedDate, 80, 'আজ'),
-          status: 'completed',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
+      if (emailKey && !emailRegistryExistsForSameUid) {
+        batch.set(doc(db, 'emailRegistry', emailKey), {
+          id: emailKey,
+          uid,
+          createdAt: serverTimestamp()
+        });
+      }
+      if (phoneKey && !phoneRegistryExistsForSameUid) {
+        batch.set(doc(db, 'phoneRegistry', phoneKey), {
+          id: phoneKey,
+          uid,
+          createdAt: serverTimestamp()
         });
       }
       if (initialCoins > 0) {
@@ -703,6 +900,7 @@ async function ensureFirestoreUserProfileInternal(
       // Update phone if provided on login/signup and previously empty
       if (resolvedExtraPhone && !pii.phone) {
         const cleanPhone = resolvedExtraPhone.replace(/[^0-9+-]/g, '').slice(0, 20);
+        await registerUserUniqueIdentifiers(uid, email, cleanPhone, true);
         await updateDoc(piiRef, {
           phone: cleanPhone,
           email: truncateStr(email || 'user@microearnbd.com', 160, 'user@microearnbd.com'),
@@ -714,6 +912,7 @@ async function ensureFirestoreUserProfileInternal(
     } else {
       const safeEmail = truncateStr(email || 'user@microearnbd.com', 160, 'user@microearnbd.com');
       const cleanPhone = (resolvedExtraPhone || '').replace(/[^0-9+-]/g, '').slice(0, 20);
+      await registerUserUniqueIdentifiers(uid, safeEmail, cleanPhone, Boolean(cleanPhone));
       await setDoc(piiRef, {
         uid,
         email: safeEmail,
@@ -726,6 +925,9 @@ async function ensureFirestoreUserProfileInternal(
       clearPendingSignupProfile();
     }
   } catch (error) {
+    if (error instanceof Error && (error.message === 'DUPLICATE_PHONE_ACCOUNT' || error.message === 'DUPLICATE_EMAIL_ACCOUNT')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.GET, piiPath);
   }
 
@@ -734,6 +936,7 @@ async function ensureFirestoreUserProfileInternal(
   clearPendingReferralCode();
   recordKnownLocalAccount(uid);
   void ensureUserReferralCodeMapping(uid, existingRefCode, existingName);
+  void registerUserUniqueIdentifiers(uid, email, phone, false).catch(() => {});
 
   return {
     id: uid,
@@ -1835,7 +2038,7 @@ export async function createFirestoreMicroJob(job: MicroJob, authorId: string): 
 
   const id = sanitizeId(job.id);
   const path = `jobs/${id}`;
-  const rewardVal = assertFinitePositive(job.reward, 1, 100000, 'টাস্ক রিওয়ার্ড');
+  const rewardVal = assertFinitePositive(job.reward, 0.1, 100000, 'টাস্ক রিওয়ার্ড');
   const slotsVal = Math.floor(assertFinitePositive(job.totalSlots, 1, 1000000, 'মোট স্লট'));
   const safeInstructions = (job.instructions || [])
     .map(i => truncateStr(i, 300))
@@ -1892,16 +2095,27 @@ export async function createFirestoreMicroJob(job: MicroJob, authorId: string): 
 
 export async function adminUpdateFirestoreJobStatus(
   jobId: string,
-  status: MicroJob['status']
+  status: MicroJob['status'],
+  customOptions?: { reward?: number; totalBudget?: number }
 ): Promise<void> {
   assertAuthorizedAdmin();
   const id = sanitizeId(jobId);
   const path = `jobs/${id}`;
+  const updatePayload: Record<string, unknown> = {
+    status,
+    updatedAt: serverTimestamp()
+  };
+
+  if (typeof customOptions?.reward === 'number' && Number.isFinite(customOptions.reward)) {
+    const safeReward = assertFinitePositive(customOptions.reward, 0.1, 100000, 'টাস্ক রিওয়ার্ড');
+    updatePayload.reward = Number(safeReward.toFixed(2));
+  }
+  if (typeof customOptions?.totalBudget === 'number' && Number.isFinite(customOptions.totalBudget)) {
+    updatePayload.totalBudget = Math.max(0, Number(customOptions.totalBudget.toFixed(2)));
+  }
+
   try {
-    await updateDoc(doc(db, 'jobs', id), {
-      status,
-      updatedAt: serverTimestamp()
-    });
+    await updateDoc(doc(db, 'jobs', id), updatePayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1984,7 +2198,7 @@ export async function createFirestoreTaskProof(
         throw new Error('এই টাস্কটির সকল স্লট ইতিমধ্যে পূর্ণ হয়ে গেছে!');
       }
 
-      const verifiedReward = assertFinitePositive(jobData.reward, 1, 100000, 'টাস্ক রিওয়ার্ড');
+      const verifiedReward = assertFinitePositive(jobData.reward, 0.1, 100000, 'টাস্ক রিওয়ার্ড');
       const verifiedJobTitle = truncateStr(
         String(jobData.title || proof.jobTitle || 'টাস্ক'),
         240,
@@ -2065,9 +2279,9 @@ export async function adminApproveTaskProofAtomic(
         throw new Error('সাবমিটকারী ইউজার অ্যাকাউন্ট খুঁজে পাওয়া যায়নি!');
       }
 
-      const storedProofReward = assertFinitePositive(proofData.reward, 1, 100000, 'প্রুফ রিওয়ার্ড');
+      const storedProofReward = assertFinitePositive(proofData.reward, 0.1, 100000, 'প্রুফ রিওয়ার্ড');
       const verifiedReward = jobSnap.exists()
-        ? assertFinitePositive(jobSnap.data().reward, 1, 100000, 'টাস্ক রিওয়ার্ড')
+        ? assertFinitePositive(jobSnap.data().reward, 0.1, 100000, 'টাস্ক রিওয়ার্ড')
         : storedProofReward;
 
       if (Math.abs(verifiedReward - storedProofReward) > 0.01) {
@@ -2258,7 +2472,7 @@ export async function createFirestoreUserJobWithTx(
   const jobRef = doc(db, 'jobs', jobId);
   const txRef = doc(db, 'transactions', txId);
 
-  const rewardVal = assertFinitePositive(job.reward, 1, 100000, 'টাস্ক রিওয়ার্ড');
+  const rewardVal = assertFinitePositive(job.reward, 0.1, 100000, 'টাস্ক রিওয়ার্ড');
   const slotsVal = Math.floor(assertFinitePositive(job.totalSlots, 1, 1000000, 'মোট স্লট'));
   const safeInstructions = (job.instructions || [])
     .map(i => truncateStr(i, 300))
@@ -2476,43 +2690,117 @@ export async function cleanupOldUserAccounts(): Promise<{ deletedCount: number; 
 export async function deleteCurrentUserAccount(password?: string): Promise<void> {
   const user = auth.currentUser;
   if (!user) {
-    throw new Error('কোনো সক্রিয় অ্যাকাউন্ট পাওয়া যায়নি');
+    throw new Error('কোনো সক্রিয় অ্যাকাউন্ট পাওয়া যায়নি।');
   }
 
   const uid = user.uid;
 
   // Protect master admin from self-deletion
   if (user.email && user.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
-    throw new Error('মাস্টার এডমিন অ্যাকাউন্ট স্থায়ীভাবে সংরক্ষিত, এটি ডিলিট করা সম্ভব নয়।');
+    throw new Error('মাস্টার অ্যাডমিন অ্যাকাউন্ট স্থায়ীভাবে সংরক্ষিত, এটি ডিলিট করা সম্ভব নয়।');
   }
 
-  // If password was provided and email exists, attempt reauthentication
-  if (password && user.email) {
+  const trimmedPassword = (password || '').trim();
+  if (!trimmedPassword) {
+    throw new Error('অ্যাকাউন্ট ডিলিট করতে অনুগ্রহ করে আপনার পাসওয়ার্ড দিন!');
+  }
+
+  // Strictly verify password (or re-authenticate Google account) before deleting any data
+  const hasPasswordProvider = user.providerData?.some(p => p.providerId === 'password');
+  if (hasPasswordProvider && user.email) {
     try {
-      const credential = EmailAuthProvider.credential(user.email, password);
+      const credential = EmailAuthProvider.credential(user.email, trimmedPassword);
       await reauthenticateWithCredential(user, credential);
     } catch (err: unknown) {
-      console.warn('Re-auth verification notice:', err);
       const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
-        throw new Error('ভুল পাসওয়ার্ড দিয়েছেন! আপনার একাউন্টের সঠিক পাসওয়ার্ড দিন।');
+      if (
+        code === 'auth/wrong-password' ||
+        code === 'auth/invalid-credential' ||
+        code === 'auth/invalid-login-credentials'
+      ) {
+        throw new Error('ভুল পাসওয়ার্ড দিয়েছেন! আপনার অ্যাকাউন্টের সঠিক পাসওয়ার্ড দিন।');
       }
+      throw new Error(formatFirebaseAuthErrorMessage(err, true));
+    }
+  } else if (user.providerData?.some(p => p.providerId === 'google.com')) {
+    try {
+      await reauthenticateWithPopup(user, googleProvider);
+    } catch (err: unknown) {
+      throw new Error(formatFirebaseAuthErrorMessage(err, true));
     }
   }
 
-  // 1. Delete private PII
   try {
-    const piiRef = doc(db, 'users', uid, 'private', 'pii');
-    await deleteDoc(piiRef).catch(() => {});
-  } catch {}
+    await user.getIdToken(true);
+  } catch {
+    // Proceed with current token
+  }
 
-  // 2. Delete main user document in Firestore
+  // Read existing user profile & PII before removing so registry & referralCode records are cleaned up
+  let userRefCode = uid.slice(0, 8).toUpperCase();
+  let storedEmail = user.email || '';
+  let storedPhone = '';
+
   try {
-    await deleteDoc(doc(db, 'users', uid)).catch(() => {});
-  } catch {}
+    const userSnap = await getDoc(doc(db, 'users', uid));
+    if (userSnap.exists() && typeof userSnap.data().referralCode === 'string') {
+      userRefCode = (userSnap.data().referralCode as string) || userRefCode;
+    }
+  } catch {
+    // Non-fatal
+  }
 
-  // 3. Delete from Firebase Authentication
-  await deleteUser(user);
+  const piiRef = doc(db, 'users', uid, 'private', 'pii');
+  try {
+    const piiSnap = await getDoc(piiRef);
+    if (piiSnap.exists()) {
+      storedEmail = (piiSnap.data().email as string) || storedEmail;
+      storedPhone = (piiSnap.data().phone as string) || '';
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  // 1. Delete uniqueness registry entries so freed email & phone can be reused cleanly
+  const normEmail = normalizeUniqueEmail(storedEmail);
+  if (normEmail) {
+    try {
+      const emailKey = await hashUniqueIdentifier('email', normEmail);
+      await deleteDoc(doc(db, 'emailRegistry', emailKey)).catch(() => {});
+    } catch {
+      // Ignore
+    }
+  }
+  const normPhone = normalizeUniquePhone(storedPhone);
+  if (normPhone && normPhone.length >= 6) {
+    try {
+      const phoneKey = await hashUniqueIdentifier('phone', normPhone);
+      await deleteDoc(doc(db, 'phoneRegistry', phoneKey)).catch(() => {});
+    } catch {
+      // Ignore
+    }
+  }
+
+  // 2. Delete referral code lookup documents
+  await deleteDoc(doc(db, 'referralCodes', uid)).catch(() => {});
+  if (userRefCode && userRefCode !== uid) {
+    await deleteDoc(doc(db, 'referralCodes', userRefCode)).catch(() => {});
+  }
+
+  // 3. Delete private PII subcollection
+  await deleteDoc(piiRef).catch(() => {});
+
+  // 4. Delete main user profile in Firestore (must succeed so Admin Live Users removes immediately)
+  await deleteDoc(doc(db, 'users', uid));
+
+  // 5. Delete from Firebase Authentication & clear session
+  try {
+    await deleteUser(user);
+  } finally {
+    clearPendingSignupProfile();
+    clearPendingReferralCode();
+    await signOut(auth).catch(() => {});
+  }
 }
 
 // ============================================================================
@@ -2941,6 +3229,12 @@ function sanitizeTaskAdSlot(raw: unknown): TaskAdSlotKey {
   return 'banner300x250';
 }
 
+function sanitizeQuizAdCount(raw: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 1;
+  return Math.min(20, Math.max(0, Math.floor(num)));
+}
+
 export const DEFAULT_ADS_CONFIG: AdsConfig = {
   adsEnabled: false,
   smartLinkEnabled: false,
@@ -2967,7 +3261,8 @@ export const DEFAULT_ADS_CONFIG: AdsConfig = {
   popunderCode: '',
   visibleBoxes: [...ALL_AD_BOX_KEYS],
   taskAdInterval: 2,
-  taskAdSlot: 'banner300x250'
+  taskAdSlot: 'banner300x250',
+  quizAdCount: 1
 };
 
 export function sanitizeExternalHttpUrl(rawUrl: string): string {
@@ -3004,6 +3299,7 @@ export async function saveAdsConfigToFirestore(config: AdsConfig): Promise<AdsCo
   const visibleBoxes = sanitizeVisibleBoxes(config.visibleBoxes);
   const taskAdInterval = sanitizeTaskAdInterval(config.taskAdInterval);
   const taskAdSlot = sanitizeTaskAdSlot(config.taskAdSlot);
+  const quizAdCount = sanitizeQuizAdCount(config.quizAdCount);
 
   const payload = {
     id: 'adsConfig',
@@ -3033,6 +3329,7 @@ export async function saveAdsConfigToFirestore(config: AdsConfig): Promise<AdsCo
     visibleBoxes,
     taskAdInterval,
     taskAdSlot,
+    quizAdCount,
     updatedBy: sanitizeId(adminUser.uid),
     updatedAt: serverTimestamp()
   };
@@ -3066,6 +3363,7 @@ export async function saveAdsConfigToFirestore(config: AdsConfig): Promise<AdsCo
       visibleBoxes: payload.visibleBoxes,
       taskAdInterval: payload.taskAdInterval,
       taskAdSlot: payload.taskAdSlot,
+      quizAdCount: payload.quizAdCount,
       updatedBy: payload.updatedBy,
       updatedAtMs: Date.now()
     };
@@ -3127,6 +3425,7 @@ export function subscribeAdsConfig(onUpdate: (config: AdsConfig) => void): () =>
         visibleBoxes: sanitizeVisibleBoxes(data.visibleBoxes),
         taskAdInterval: sanitizeTaskAdInterval(data.taskAdInterval),
         taskAdSlot: sanitizeTaskAdSlot(data.taskAdSlot),
+        quizAdCount: sanitizeQuizAdCount(data.quizAdCount),
         updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
         updatedAtMs
       });
@@ -3562,137 +3861,3 @@ async function processNewUserReferralAttribution(
     console.warn('Instant referral attribution notice:', error);
   }
 }
-
-export async function adminApproveReferralAtomic(referredUserId: string): Promise<void> {
-  const adminUser = assertAuthorizedAdmin();
-  const safeReferredId = sanitizeId(referredUserId);
-  const referralRef = doc(db, 'referrals', safeReferredId);
-  const adminUid = sanitizeId(adminUser.uid);
-  const txId = sanitizeId(
-    'TX-REF-ADM-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(100 + Math.random() * 900)
-  );
-  const txRef = doc(db, 'transactions', txId);
-
-  try {
-    await runTransaction(db, async transaction => {
-      const refSnap = await transaction.get(referralRef);
-      if (!refSnap.exists()) {
-        throw new Error('REFERRAL_NOT_FOUND');
-      }
-      const refData = refSnap.data();
-      if (refData.status !== 'flagged_pending' || refData.bonusCredited === true) {
-        throw new Error('ALREADY_PROCESSED');
-      }
-
-      const referrerId = sanitizeId(String(refData.referrerId || ''));
-      if (!referrerId || referrerId === safeReferredId) {
-        throw new Error('INVALID_REFERRER');
-      }
-
-      const referrerRef = doc(db, 'users', referrerId);
-      const referrerSnap = await transaction.get(referrerRef);
-      if (!referrerSnap.exists()) {
-        throw new Error('REFERRER_NOT_FOUND');
-      }
-
-      const rData = referrerSnap.data();
-      const currBal = Number(rData.balance || 0);
-      const currCount = Math.floor(Number(rData.referralsCount || 0));
-      const currEarn = Number(rData.referralEarnings || 0);
-      const referredName = truncateStr(String(refData.referredUserName || 'নতুন মেম্বার'), 100);
-      const dateStr = truncateStr(
-        'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
-        80,
-        'আজ'
-      );
-
-      transaction.update(referralRef, {
-        status: 'approved_admin',
-        bonusCredited: true,
-        payoutTransactionId: txId,
-        reviewedBy: adminUid,
-        updatedAt: serverTimestamp()
-      });
-
-      transaction.update(referrerRef, {
-        balance: Number((currBal + 2).toFixed(2)),
-        referralsCount: currCount + 1,
-        referralEarnings: Number((currEarn + 2).toFixed(2)),
-        updatedAt: serverTimestamp()
-      });
-
-      transaction.set(txRef, {
-        id: txId,
-        userId: referrerId,
-        type: 'referral_bonus',
-        title: truncateStr(`রেফারেল বোনাস (+৳২ অ্যাডমিন অনুমোদিত) — ${referredName}`, 240),
-        amount: 2,
-        date: dateStr,
-        status: 'completed',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `referrals/${safeReferredId}`);
-  }
-}
-
-export async function adminRejectReferralAtomic(
-  referredUserId: string,
-  reason = 'মাল্টি-অ্যাকাউন্ট / সন্দেহজনক রেফারেল'
-): Promise<void> {
-  const adminUser = assertAuthorizedAdmin();
-  const safeReferredId = sanitizeId(referredUserId);
-  const referralRef = doc(db, 'referrals', safeReferredId);
-  const adminUid = sanitizeId(adminUser.uid);
-
-  try {
-    await runTransaction(db, async transaction => {
-      const refSnap = await transaction.get(referralRef);
-      if (!refSnap.exists()) {
-        throw new Error('REFERRAL_NOT_FOUND');
-      }
-      const refData = refSnap.data();
-      if (refData.status !== 'flagged_pending') {
-        throw new Error('ALREADY_PROCESSED');
-      }
-
-      transaction.update(referralRef, {
-        status: 'rejected',
-        bonusCredited: false,
-        rejectReason: truncateStr(reason, 300, 'অ্যাডমিন কর্তৃক বাতিল'),
-        reviewedBy: adminUid,
-        updatedAt: serverTimestamp()
-      });
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `referrals/${safeReferredId}`);
-  }
-}
-
-export function mapReferralDocToRecord(id: string, data: Record<string, unknown>): ReferralRecord {
-  const createdAtObj = data.createdAt as { toMillis?: () => number } | undefined;
-  return {
-    id: (data.id as string) || id,
-    referrerId: (data.referrerId as string) || '',
-    referrerName: (data.referrerName as string) || 'Referrer',
-    referredUserId: (data.referredUserId as string) || id,
-    referredUserName: (data.referredUserName as string) || 'Member',
-    deviceHash: (data.deviceHash as string) || '',
-    deviceMarkerId: (data.deviceMarkerId as string) || '',
-    suspicionReasons: Array.isArray(data.suspicionReasons)
-      ? (data.suspicionReasons as string[])
-      : [],
-    bonusAmount: Number(data.bonusAmount || 2),
-    bonusCredited: Boolean(data.bonusCredited),
-    status: (data.status as ReferralRecord['status']) || 'flagged_pending',
-    payoutTransactionId: data.payoutTransactionId as string | undefined,
-    rejectReason: data.rejectReason as string | undefined,
-    reviewedBy: data.reviewedBy as string | undefined,
-    date: (data.date as string) || 'আজ',
-    createdAtMs: typeof createdAtObj?.toMillis === 'function' ? createdAtObj.toMillis() : undefined
-  };
-}
-
-

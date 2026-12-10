@@ -87,9 +87,7 @@ import {
   subscribeAdsConfig,
   saveAdsConfigToFirestore,
   formatFirebaseAuthErrorMessage,
-  adminApproveReferralAtomic,
-  adminRejectReferralAtomic,
-  mapReferralDocToRecord
+  syncLegacyUniqueRegistriesForAdmin
 } from './firebase';
 
 import {
@@ -110,8 +108,7 @@ import {
   SupportMessageItem,
   AppTab,
   QuizQuestion,
-  AdsConfig,
-  ReferralRecord
+  AdsConfig
 } from './types';
 import { toggleMute, playSound } from './utils/audio';
 import { fetchQuizQuestions } from './utils/quizApi';
@@ -150,7 +147,6 @@ export default function App() {
   const [feedbacks, setFeedbacks] = useState<FeedbackItem[]>([]);
   const [supportMessages, setSupportMessages] = useState<SupportMessageItem[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
   const [adminPin, setAdminPin] = useState<string>('2026');
   const [adsConfig, setAdsConfig] = useState<AdsConfig>(DEFAULT_ADS_CONFIG);
@@ -181,6 +177,8 @@ export default function App() {
   const [officialChannelOpen, setOfficialChannelOpen] = useState(false);
   const [supportChatOpen, setSupportChatOpen] = useState(false);
   const [taskAdModalOpen, setTaskAdModalOpen] = useState(false);
+  const [taskAdModalTotalCount, setTaskAdModalTotalCount] = useState<number>(1);
+  const [taskAdModalSource, setTaskAdModalSource] = useState<'task' | 'quiz'>('task');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const TASK_SUBMISSION_COUNT_KEY = 'microearn_task_submission_count';
@@ -276,6 +274,18 @@ export default function App() {
     const interval = adsConfig.taskAdInterval === 3 ? 3 : 2;
     const adUnit = resolveTaskSubmissionAdUnit(adsConfig);
     if (nextCount >= interval && nextCount % interval === 0 && adUnit) {
+      setTaskAdModalSource('task');
+      setTaskAdModalTotalCount(1);
+      setTaskAdModalOpen(true);
+    }
+  }, [adsConfig]);
+
+  const handleQuizSubmitted = useCallback(() => {
+    const quizCount = Math.max(0, Math.min(20, Math.floor(adsConfig.quizAdCount ?? 1)));
+    const adUnit = resolveTaskSubmissionAdUnit(adsConfig);
+    if (quizCount > 0 && adUnit) {
+      setTaskAdModalSource('quiz');
+      setTaskAdModalTotalCount(quizCount);
       setTaskAdModalOpen(true);
     }
   }, [adsConfig]);
@@ -483,7 +493,6 @@ export default function App() {
           setWithdrawals([]);
           setProofs([]);
           setFeedbacks([]);
-          setReferrals([]);
           setSupportMessages([]);
           setAuthReady(true);
           try {
@@ -518,7 +527,6 @@ export default function App() {
         setWithdrawals([]);
         setProofs([]);
         setFeedbacks([]);
-        setReferrals([]);
         setSupportMessages([]);
         setAuthReady(true);
         return;
@@ -593,7 +601,6 @@ export default function App() {
       setWithdrawals([]);
       setProofs([]);
       setFeedbacks([]);
-      setReferrals([]);
       setSupportMessages([]);
       return;
     }
@@ -724,6 +731,7 @@ export default function App() {
           if (currentSeq === usersSyncSeq) {
             enriched.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
             setUsers(enriched);
+            void syncLegacyUniqueRegistriesForAdmin(enriched);
           }
         },
         error => {
@@ -846,21 +854,9 @@ export default function App() {
             setSupportMessages(list);
           },
           err => reportSnapshotError(err, OperationType.LIST, 'supportMessages')
-        ),
-        onSnapshot(
-          collection(db, 'referrals'),
-          snap => {
-            const list = snap.docs.map(d =>
-              mapReferralDocToRecord(d.id, d.data() as Record<string, unknown>)
-            );
-            list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
-            setReferrals(list);
-          },
-          err => reportSnapshotError(err, OperationType.LIST, 'referrals')
         )
       );
     } else {
-      setReferrals([]);
       // Standard Member: Scoped Queries Enforced by resource.data.userId == uid
       unsubscribers.push(
         onSnapshot(
@@ -1064,17 +1060,31 @@ export default function App() {
 
   const handleDeleteAccount = async (password?: string) => {
     playSound('click');
+    const deletedUid = auth.currentUser?.uid || currentUser?.id || '';
     try {
       await deleteCurrentUserAccount(password);
       setAdminDeviceToken(null);
       setAdminDashboardModalOpen(false);
       setSecretAdminModalOpen(false);
+      setProfileModalOpen(false);
+      setWalletModalOpen(false);
       setCurrentUser(null);
+      if (deletedUid) {
+        setUsers(prev => prev.filter(u => u.id !== deletedUid));
+      }
+      setTransactions([]);
+      setOrders([]);
+      setWithdrawals([]);
+      setProofs([]);
+      setFeedbacks([]);
+      setSupportMessages([]);
       setBalance(0);
       setPendingEscrowBalance(0);
       setCoins(0);
+      setGuestCoins(0);
+      setActiveTab('home');
       setSideDrawerOpen(false);
-      showToast('আপনার অ্যাকাউন্ট এবং সমস্ত তথ্য সফলভাবে মুছে ফেলা হয়েছে।');
+      showToast('আপনার অ্যাকাউন্ট এবং সমস্ত তথ্য স্থায়ীভাবে মুছে ফেলা হয়েছে।');
       playSound('success');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'অ্যাকাউন্ট ডিলিট করতে সমস্যা হয়েছে';
@@ -1367,8 +1377,15 @@ export default function App() {
     );
   };
 
-  const handleApproveUserJob = async (jobId: string) => {
-    await adminUpdateFirestoreJobStatus(jobId, 'active');
+  const handleApproveUserJob = async (
+    jobId: string,
+    customReward?: number,
+    customTotalBudget?: number
+  ) => {
+    await adminUpdateFirestoreJobStatus(jobId, 'active', {
+      reward: customReward,
+      totalBudget: customTotalBudget
+    });
     showToast(
       language === 'bn'
         ? 'ইউজার কাজটি অনুমোদিত হয়েছে এবং পাবলিক বোর্ডে লাইভ হয়েছে!'
@@ -1564,34 +1581,6 @@ export default function App() {
     } else {
       setGuestCoins(prev => prev + safeAmount);
       setCoins(prev => prev + safeAmount);
-    }
-  };
-
-  const handleApproveReferral = async (referredUserId: string) => {
-    try {
-      await adminApproveReferralAtomic(referredUserId);
-      playSound('success');
-      showToast('রেফারেল অনুমোদিত হয়েছে এবং রেফারারের ওয়ালেটে ৳২.০০ যোগ হয়েছে!');
-    } catch (err: unknown) {
-      playSound('error');
-      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
-        ? err.message
-        : 'রেফারেল অনুমোদন করতে সমস্যা হয়েছে!';
-      showToast(msg);
-    }
-  };
-
-  const handleRejectReferral = async (referredUserId: string, reason?: string) => {
-    try {
-      await adminRejectReferralAtomic(referredUserId, reason);
-      playSound('error');
-      showToast('সন্দেহজনক রেফারেলটি বাতিল করা হয়েছে (৳২ বোনাস দেওয়া হয়নি)।');
-    } catch (err: unknown) {
-      playSound('error');
-      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
-        ? err.message
-        : 'রেফারেল বাতিল করতে সমস্যা হয়েছে!';
-      showToast(msg);
     }
   };
 
@@ -1952,7 +1941,7 @@ export default function App() {
           onWinQuizCoins={coinsWon => awardTaskCoins(coinsWon, 'quiz')}
           onConvertCoins={handleConvertCoins}
           onShowToast={showToast}
-          onTaskSubmitted={handleTaskSubmitted}
+          onTaskSubmitted={handleQuizSubmitted}
           language={language}
           questions={quizQuestions}
           isLoading={quizLoading}
@@ -1980,13 +1969,18 @@ export default function App() {
         />
       )}
 
-      {/* SUBMISSION-COUNTER TASK AD MODAL (Every 2 or 3 Math / Captcha / Quiz submissions) */}
+      {/* SUBMISSION-COUNTER TASK AD MODAL & QUIZ 1-PLAY AD MODAL */}
       {taskAdModalOpen && (
         <TaskSubmissionAdModal
           isOpen={taskAdModalOpen}
           onClose={() => setTaskAdModalOpen(false)}
           adsConfig={adsConfig}
           language={language}
+          totalAdsToShow={
+            taskAdModalSource === 'quiz'
+              ? Math.max(1, Math.min(20, Math.floor(adsConfig.quizAdCount ?? 1)))
+              : taskAdModalTotalCount
+          }
         />
       )}
 
@@ -2069,9 +2063,6 @@ export default function App() {
           onUpdateAdminPin={handleUpdateMasterPin}
           adsConfig={adsConfig}
           onSaveAdsConfig={handleSaveAdsConfig}
-          referrals={referrals}
-          onApproveReferral={handleApproveReferral}
-          onRejectReferral={handleRejectReferral}
           language={language}
         />
       )}
@@ -2138,7 +2129,6 @@ export default function App() {
           balance={balance}
           coins={coins}
           currentUser={currentUser}
-          onConvertCoins={handleConvertCoins}
           onOpenPolicyPage={page => setPolicyModalPage(page)}
           onClose={() => {
             setProfileModalOpen(false);

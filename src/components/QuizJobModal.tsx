@@ -356,8 +356,8 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
 
           <p className="text-[11px] text-center text-slate-400 dark:text-slate-500">
             {isBn
-              ? 'বিজ্ঞাপনমুক্ত ডাইনামিক কুইজ জোন • শুধুমাত্র সঠিক উত্তরের জন্যই কয়েন প্রদান করা হয়'
-              : 'Ad-free dynamic quiz zone • Coins are awarded strictly for accurate answers'}
+              ? 'ডাইনামিক কুইজ জোন • শুধুমাত্র সঠিক উত্তরের জন্যই কয়েন প্রদান করা হয়'
+              : 'Dynamic quiz zone • Coins are awarded strictly for accurate answers'}
           </p>
 
         </div>

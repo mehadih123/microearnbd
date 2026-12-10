@@ -49,7 +49,7 @@ import {
   Bot
 } from 'lucide-react';
 import { collection, onSnapshot } from 'firebase/firestore';
-import { Product, Order, MicroJob, TaskProofSubmission, Language, UserAccount, WithdrawalRequest, FeedbackItem, SupportMessageItem, GiftCode, AdsConfig, AdBoxKey, TaskAdSlotKey, AiSupportProvider, AiSupportAdminConfig, ReferralRecord } from '../types';
+import { Product, Order, MicroJob, TaskProofSubmission, Language, UserAccount, WithdrawalRequest, FeedbackItem, SupportMessageItem, GiftCode, AdsConfig, AdBoxKey, TaskAdSlotKey, AiSupportProvider, AiSupportAdminConfig } from '../types';
 import { playSound } from '../utils/audio';
 import {
   auth,
@@ -90,7 +90,7 @@ interface AdminDashboardModalProps {
   onCancelOrder?: (orderId: string) => void;
   // User & Admin Micro Jobs
   jobs: MicroJob[];
-  onApproveUserJob: (jobId: string) => void;
+  onApproveUserJob: (jobId: string, customReward?: number, customTotalBudget?: number) => Promise<void> | void;
   onRejectUserJob: (jobId: string) => void;
   onAdminCreateJob?: (job: MicroJob) => Promise<void> | void;
   onAdminDeleteJob?: (jobId: string) => Promise<void> | void;
@@ -117,10 +117,6 @@ interface AdminDashboardModalProps {
   onUpdateAdminPin?: (newPin: string) => Promise<void> | void;
   adsConfig?: AdsConfig;
   onSaveAdsConfig?: (config: AdsConfig) => Promise<void> | void;
-  // Referral Security & Pending Review
-  referrals?: ReferralRecord[];
-  onApproveReferral?: (referredUserId: string) => Promise<void> | void;
-  onRejectReferral?: (referredUserId: string, reason?: string) => Promise<void> | void;
   language: Language;
 }
 
@@ -162,17 +158,10 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   onUpdateAdminPin,
   adsConfig = DEFAULT_ADS_CONFIG,
   onSaveAdsConfig,
-  referrals = [],
-  onApproveReferral,
-  onRejectReferral,
   language
 }) => {
   const isBn = language === 'bn';
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'active_users' | 'blocked_users' | 'appeals' | 'complaints' | 'support_messages' | 'ads_manager' | 'ai_support_settings' | 'withdrawals' | 'orders' | 'products' | 'jobs_proofs' | 'live_users' | 'gift_codes' | 'history_archive' | 'referrals'>('dashboard');
-  const [referralFilter, setReferralFilter] = useState<'flagged_pending' | 'approved' | 'rejected' | 'all'>('approved');
-  const [busyReferralId, setBusyReferralId] = useState<string | null>(null);
-  const [rejectingReferralId, setRejectingReferralId] = useState<string | null>(null);
-  const [referralRejectReason, setReferralRejectReason] = useState<string>('একই ডিভাইস বা সন্দেহজনক মাল্টি-অ্যাকাউন্ট');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'active_users' | 'blocked_users' | 'appeals' | 'complaints' | 'support_messages' | 'ads_manager' | 'ai_support_settings' | 'withdrawals' | 'orders' | 'products' | 'jobs_proofs' | 'live_users' | 'gift_codes' | 'history_archive'>('dashboard');
 
   // AI Support Settings (admin_secrets/ai_support) Form State
   const [aiSavedStatus, setAiSavedStatus] = useState<AiSupportAdminConfig>(DEFAULT_AI_SUPPORT_CONFIG);
@@ -273,6 +262,9 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const [taskAdSlotDraft, setTaskAdSlotDraft] = useState<TaskAdSlotKey>(
     adsConfig.taskAdSlot || 'banner300x250'
   );
+  const [quizAdCountDraft, setQuizAdCountDraft] = useState<number>(
+    typeof adsConfig.quizAdCount === 'number' ? adsConfig.quizAdCount : 1
+  );
 
   const [isSavingAds, setIsSavingAds] = useState<boolean>(false);
   const [adsNotice, setAdsNotice] = useState<{ text: string; isError: boolean } | null>(null);
@@ -317,6 +309,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     setVisibleBoxesDraft(ALL_AD_BOX_KEYS.filter(k => initialVisible.has(k)));
     setTaskAdIntervalDraft(adsConfig.taskAdInterval === 3 ? 3 : 2);
     setTaskAdSlotDraft(adsConfig.taskAdSlot || 'banner300x250');
+    setQuizAdCountDraft(typeof adsConfig.quizAdCount === 'number' ? adsConfig.quizAdCount : 1);
   }, [isOpen, adsConfig]);
 
   const handleSaveAdsSettings = async (e?: React.FormEvent) => {
@@ -361,7 +354,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       popunderCode: popunderCodeDraft.trim(),
       visibleBoxes: visibleBoxesDraft,
       taskAdInterval: taskAdIntervalDraft,
-      taskAdSlot: taskAdSlotDraft
+      taskAdSlot: taskAdSlotDraft,
+      quizAdCount: Math.max(0, Math.min(20, Math.floor(Number(quizAdCountDraft) || 0)))
     };
 
     setIsSavingAds(true);
@@ -520,6 +514,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const [proofViewFilter, setProofViewFilter] = useState<'active' | 'archived'>('active');
   const [jobWorkspaceTab, setJobWorkspaceTab] = useState<'create' | 'list' | 'proofs'>('create');
   const [deletingJobId, setDeletingJobId] = useState<string | null>(null);
+  const [jobRewardDrafts, setJobRewardDrafts] = useState<Record<string, string>>({});
+  const [approvingJobId, setApprovingJobId] = useState<string | null>(null);
 
   // Admin Manual Micro-Task Form State (Strictly Empty Initial State — Zero Hardcoded Tasks)
   const [newJobTitle, setNewJobTitle] = useState('');
@@ -893,9 +889,6 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const activeSupportMessages = supportMessages.filter(m => !m.archived);
   const archivedSupportMessages = supportMessages.filter(m => Boolean(m.archived));
   const newSupportMessagesCount = activeSupportMessages.filter(m => m.status === 'new').length;
-  const pendingFlaggedReferrals = referrals.filter(r => r.status === 'flagged_pending');
-  const approvedReferrals = referrals.filter(r => r.status === 'approved_auto' || r.status === 'approved_admin');
-  const rejectedReferrals = referrals.filter(r => r.status === 'rejected');
   const totalArchivedCount =
     processedWithdrawals.length +
     archivedProofs.length +
@@ -1510,6 +1503,11 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                           <h4 className="font-extrabold text-sm sm:text-base text-white group-hover:text-blue-300 transition-colors">
                             ৭. মাইক্রো-টাস্ক ও প্রুফ রিভিউ (Micro-Tasks &amp; Proofs)
                           </h4>
+                          {pendingUserJobs.length > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-500 text-slate-950 font-black animate-pulse">
+                              {pendingUserJobs.length} টি নতুন জব রিভিউ
+                            </span>
+                          )}
                           {pendingProofs.length > 0 && (
                             <span className="px-2 py-0.5 rounded-full text-[10px] bg-blue-600 text-white font-bold animate-pulse">
                               {pendingProofs.length} টি প্রুফ পেন্ডিং
@@ -1517,7 +1515,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                           )}
                         </div>
                         <p className="text-xs text-slate-400 mt-0.5">
-                          নতুন মাইক্রো-টাস্ক তৈরি, ইউজার প্রুফ সাবমিশন যাচাই, রিওয়ার্ড অনুমোদন ও আর্কাইভ ব্যবস্থাপনা
+                          নতুন মাইক্রো-টাস্ক তৈরি, জব রিওয়ার্ড ও ১৫% ফি রিভিউ, ইউজার প্রুফ সাবমিশন যাচাই ও অনুমোদন
                         </p>
                       </div>
                     </div>
@@ -1767,40 +1765,6 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                         {aiSavedStatus.provider}
                       </span>
                       <span className="text-slate-500 group-hover:text-cyan-400 text-lg transition-transform group-hover:translate-x-1">→</span>
-                    </div>
-                  </button>
-
-                  {/* 15. Referral Security & Pending Review (Referral Guard) */}
-                  <button
-                    onClick={() => { playSound('click'); setActiveTab('referrals'); }}
-                    className="w-full p-4 rounded-2xl bg-gradient-to-r from-rose-950/40 via-slate-800/90 to-amber-950/30 hover:bg-slate-800 border border-rose-500/40 hover:border-rose-400 text-left transition-all cursor-pointer group flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 shadow-sm"
-                  >
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-11 h-11 rounded-2xl bg-rose-500/20 border border-rose-500/50 text-rose-300 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                        <ShieldCheck className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h4 className="font-extrabold text-sm sm:text-base text-white group-hover:text-rose-300 transition-colors">
-                            ১৫. রেফারেল সিকিউরিটি ও পেন্ডিং রিভিউ (Referral Guard)
-                          </h4>
-                          {pendingFlaggedReferrals.length > 0 && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] bg-rose-500 text-white font-black animate-pulse">
-                              হোল্ড {pendingFlaggedReferrals.length} টি
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-400 mt-0.5">
-                          সন্দেহজনক মাল্টি-অ্যাকাউন্ট / একই ডিভাইস বা বট রেফারেল যাচাই করে ৳২.০০ বোনাস অনুমোদন বা বাতিল করুন
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="px-3 py-1 rounded-full bg-rose-950 border border-rose-700 text-rose-300 text-xs font-bold font-mono">
-                        {pendingFlaggedReferrals.length} পেন্ডিং • {referrals.length} মোট
-                      </span>
-                      <span className="text-slate-500 group-hover:text-rose-400 text-lg transition-transform group-hover:translate-x-1">→</span>
                     </div>
                   </button>
 
@@ -3486,6 +3450,11 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                 >
                   <Layers className="w-4 h-4 shrink-0" />
                   <span>সকল মাইক্রো-টাস্ক তালিকা ({jobs.length})</span>
+                  {pendingUserJobs.length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-400 text-slate-950 font-mono">
+                      {pendingUserJobs.length}
+                    </span>
+                  )}
                 </button>
 
                 <button
@@ -3706,94 +3675,196 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {jobs.map((job) => {
+                    {[...jobs]
+                      .sort((a, b) => {
+                        if (a.status === 'pending_admin_approval' && b.status !== 'pending_admin_approval') return -1;
+                        if (a.status !== 'pending_admin_approval' && b.status === 'pending_admin_approval') return 1;
+                        return 0;
+                      })
+                      .map((job) => {
                       const isSlotsFull = job.completedSlots >= job.totalSlots;
                       const pendingCountForJob = proofs.filter(
                         p => p.jobId === job.id && p.status === 'pending'
                       ).length;
                       const isDeletingThis = deletingJobId === job.id;
+                      const isPendingApproval = job.status === 'pending_admin_approval';
+                      const rawRewardDraft = jobRewardDrafts[job.id] ?? String(job.reward);
+                      const parsedCustomReward = Number(rawRewardDraft);
+                      const hasValidCustomReward =
+                        rawRewardDraft.trim() !== '' &&
+                        Number.isFinite(parsedCustomReward) &&
+                        parsedCustomReward >= 0.1;
+                      const effectiveReward = hasValidCustomReward
+                        ? Number(parsedCustomReward.toFixed(2))
+                        : Number(job.reward || 0);
+                      const workerTotal = Number((effectiveReward * job.totalSlots).toFixed(2));
+                      const verificationFee15 = Number((workerTotal * 0.15).toFixed(2));
+                      const totalBkashAmount = Number((workerTotal + verificationFee15).toFixed(2));
+                      const isApprovingThis = approvingJobId === job.id;
 
                       return (
                       <div
                         key={job.id}
-                        className="p-4 rounded-2xl bg-slate-800/80 border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                        className={`p-4 rounded-2xl border space-y-3 ${
+                          isPendingApproval
+                            ? 'bg-amber-950/20 border-amber-500/40'
+                            : 'bg-slate-800/80 border-slate-700'
+                        }`}
                       >
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-sm text-white">{job.title}</span>
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900 text-cyan-300 border border-slate-700">
-                              {job.category || job.platform}
-                            </span>
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              job.status === 'active'
-                                ? 'bg-emerald-950 text-emerald-300'
-                                : job.status === 'rejected'
-                                ? 'bg-rose-950 text-rose-300'
-                                : 'bg-amber-950 text-amber-300'
-                            }`}>
-                              {job.status === 'active' ? 'সক্রিয় (Live)' : job.status === 'rejected' ? 'বাতিল' : 'পেন্ডিং'}
-                            </span>
-                            {isSlotsFull && (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1">
-                                <Lock className="w-3 h-3" />
-                                <span>স্লট পূর্ণ · লকড</span>
+                        <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+                          <div className="space-y-1 min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-sm text-white">{job.title}</span>
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900 text-cyan-300 border border-slate-700">
+                                {job.category || job.platform}
                               </span>
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                job.status === 'active'
+                                  ? 'bg-emerald-950 text-emerald-300'
+                                  : job.status === 'rejected'
+                                  ? 'bg-rose-950 text-rose-300'
+                                  : 'bg-amber-950 text-amber-300'
+                              }`}>
+                                {job.status === 'active' ? 'সক্রিয় (Live)' : job.status === 'rejected' ? 'বাতিল' : 'পেন্ডিং রিভিউ'}
+                              </span>
+                              {isSlotsFull && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1">
+                                  <Lock className="w-3 h-3" />
+                                  <span>স্লট পূর্ণ · লকড</span>
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-400">
+                              রিওয়ার্ড: <strong className="text-emerald-400">৳{job.reward}</strong> • স্লট: <strong className={isSlotsFull ? 'text-amber-300' : 'text-white'}>{job.completedSlots}/{job.totalSlots}</strong>
+                              {pendingCountForJob > 0 ? ` • পেন্ডিং রিভিউ: ${pendingCountForJob} টি` : ''}
+                              {job.senderPhone ? ` • সেন্ডার: ${job.senderPhone}` : ''}
+                              {job.paymentTrxId ? ` • TrxID: ${job.paymentTrxId}` : ''}
+                            </div>
+                            {job.proofPlaceholder && (
+                              <div className="text-[11px] text-cyan-300/90">
+                                চাওয়া প্রমাণ: {job.proofPlaceholder}
+                              </div>
+                            )}
+                            {job.customProofLabel?.trim() && (
+                              <div className="text-[11px] text-emerald-300/90">
+                                কাস্টম প্রমাণ ফিল্ড: <strong className="font-semibold">{job.customProofLabel.trim()}</strong>
+                              </div>
                             )}
                           </div>
-                          <div className="text-xs text-slate-400">
-                            রিওয়ার্ড: <strong className="text-emerald-400">৳{job.reward}</strong> • স্লট: <strong className={isSlotsFull ? 'text-amber-300' : 'text-white'}>{job.completedSlots}/{job.totalSlots}</strong>
-                            {pendingCountForJob > 0 ? ` • পেন্ডিং রিভিউ: ${pendingCountForJob} টি` : ''}
-                            {job.paymentTrxId ? ` • TrxID: ${job.paymentTrxId}` : ''}
+
+                          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                            {isPendingApproval && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={!hasValidCustomReward || isApprovingThis}
+                                  onClick={async () => {
+                                    if (!hasValidCustomReward) return;
+                                    setApprovingJobId(job.id);
+                                    playSound('success');
+                                    try {
+                                      await onApproveUserJob(job.id, effectiveReward, totalBkashAmount);
+                                    } finally {
+                                      setApprovingJobId(null);
+                                    }
+                                  }}
+                                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isApprovingThis
+                                      ? 'লাইভ হচ্ছে...'
+                                      : `অনুমোদন ও লাইভ (৳${effectiveReward}/জন)`}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isApprovingThis}
+                                  onClick={() => { playSound('error'); onRejectUserJob(job.id); }}
+                                  className="px-3 py-2 rounded-xl bg-rose-600/30 hover:bg-rose-600 text-rose-300 hover:text-white font-bold text-xs cursor-pointer"
+                                >
+                                  বাতিল
+                                </button>
+                              </>
+                            )}
+                            {onAdminDeleteJob && (
+                              <button
+                                type="button"
+                                disabled={isDeletingThis || isApprovingThis}
+                                onClick={async () => {
+                                  setDeletingJobId(job.id);
+                                  playSound('click');
+                                  try {
+                                    await onAdminDeleteJob(job.id);
+                                    playSound('success');
+                                  } finally {
+                                    setDeletingJobId(null);
+                                  }
+                                }}
+                                className="px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-800 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                                title="টাস্কটি স্থায়ীভাবে ডিলেট করুন"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>{isDeletingThis ? 'মুছছে...' : 'ডিলেট'}</span>
+                              </button>
+                            )}
                           </div>
-                          {job.proofPlaceholder && (
-                            <div className="text-[11px] text-cyan-300/90">
-                              চাওয়া প্রমাণ: {job.proofPlaceholder}
-                            </div>
-                          )}
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                          {job.status === 'pending_admin_approval' && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => { playSound('success'); onApproveUserJob(job.id); }}
-                                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1 cursor-pointer"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>অনুমোদন</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => { playSound('error'); onRejectUserJob(job.id); }}
-                                className="px-3 py-1.5 rounded-xl bg-rose-600/30 hover:bg-rose-600 text-rose-300 hover:text-white font-bold text-xs cursor-pointer"
-                              >
-                                বাতিল
-                              </button>
-                            </>
-                          )}
-                          {onAdminDeleteJob && (
-                            <button
-                              type="button"
-                              disabled={isDeletingThis}
-                              onClick={async () => {
-                                setDeletingJobId(job.id);
-                                playSound('click');
-                                try {
-                                  await onAdminDeleteJob(job.id);
-                                  playSound('success');
-                                } finally {
-                                  setDeletingJobId(null);
-                                }
-                              }}
-                              className="px-3 py-1.5 rounded-xl bg-rose-950/70 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-800 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                              title="টাস্কটি স্থায়ীভাবে ডিলেট করুন"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>{isDeletingThis ? 'মুছছে...' : 'ডিলেট'}</span>
-                            </button>
-                          )}
-                        </div>
+                        {/* Admin Custom Per-Worker Reward Override & 15% Fee / Auto bKash Calculator */}
+                        {isPendingApproval && (
+                          <div className="p-3.5 rounded-xl bg-slate-900/90 border border-amber-500/30 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                            <div className="space-y-1.5">
+                              <label className="block font-bold text-amber-300">
+                                প্রতি ওয়ার্কার কাস্টম রিওয়ার্ড সেট করুন (৳)
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  min={0.1}
+                                  step={0.1}
+                                  onWheel={(e) => e.currentTarget.blur()}
+                                  value={rawRewardDraft}
+                                  onChange={(e) =>
+                                    setJobRewardDrafts(prev => ({
+                                      ...prev,
+                                      [job.id]: e.target.value
+                                    }))
+                                  }
+                                  className="w-32 px-3 py-2 rounded-xl bg-slate-950 border border-amber-500/50 focus:border-emerald-400 text-white font-mono font-bold outline-none tabular-nums"
+                                />
+                                <span className="text-[11px] text-slate-400">
+                                  পোস্টার সাবমিট করেছে: <strong className="text-slate-200 font-mono">৳{job.reward}</strong>
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-400">
+                                যেমন ৳২ থেকে ৳১.৫ বা যেকোনো কাস্টম অ্যামাউন্ট দিয়ে অনুমোদন করলে ওয়ার্কাররা সেই রিওয়ার্ডই পাবে।
+                              </p>
+                            </div>
+
+                            <div className="p-3 rounded-xl bg-slate-950/90 border border-slate-800 space-y-1.5 tabular-nums">
+                              <div className="flex justify-between text-slate-300">
+                                <span>ওয়ার্কার রিওয়ার্ড ({job.totalSlots} × ৳{effectiveReward}):</span>
+                                <span className="font-mono font-bold text-white">৳{workerTotal.toFixed(2)}</span>
+                              </div>
+                              <div className="flex justify-between text-slate-300">
+                                <span>প্ল্যাটফর্ম ভেরিফিকেশন ফি (১৫%):</span>
+                                <span className="font-mono font-bold text-amber-400">৳{verificationFee15.toFixed(2)}</span>
+                              </div>
+                              <div className="flex justify-between pt-1.5 border-t border-slate-800 font-black text-emerald-400">
+                                <span>মোট বিকাশ পেমেন্ট (Total bKash Amount):</span>
+                                <span className="font-mono">৳{totalBkashAmount.toFixed(2)} BDT</span>
+                              </div>
+                              {typeof job.totalBudget === 'number' && job.totalBudget > 0 && (
+                                <div className="flex justify-between text-[11px] text-slate-400 pt-0.5">
+                                  <span>পোস্টারের জমাকৃত বাজেট:</span>
+                                  <span className="font-mono">৳{job.totalBudget.toFixed(2)} BDT</span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
                       );
                     })}
@@ -5238,12 +5309,12 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                 </button>
               </div>
 
-              {/* Math / Captcha / Quiz Submission-Counter Ad Trigger Settings */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-slate-800/75 border border-slate-700/80 space-y-3.5">
+              {/* Math / Captcha Task Submission-Counter Ad Trigger + Dedicated Quiz 1-Play Custom Ad Rule */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-slate-800/75 border border-slate-700/80 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h4 className="font-bold text-sm text-white">
-                      টাস্ক সাবমিশন অ্যাড ট্রিগার (Math, Captcha &amp; Quiz)
+                      টাস্ক সাবমিশন অ্যাড ট্রিগার (Math &amp; Captcha)
                     </h4>
                     <p className="text-[11px] text-slate-400 mt-0.5">
                       প্রথম সাবমিশনে কোনো অ্যাড আসবে না; নির্ধারিত ২ বা ৩ সাবমিশন পর পর ব্যানার অ্যাড কার্ড প্রদর্শিত হবে।
@@ -5288,7 +5359,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                   {/* Selected Banner Format */}
                   <div className="space-y-1.5">
                     <label className="block text-xs font-semibold text-slate-300">
-                      টাস্ক অ্যাড ব্যানার ইউনিট (Selected Banner Unit)
+                      টাস্ক ও কুইজ অ্যাড ব্যানার ইউনিট (Selected Banner Unit)
                     </label>
                     <select
                       value={taskAdSlotDraft}
@@ -5306,6 +5377,61 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       <option value="banner160x600">Banner 160x600</option>
                       <option value="nativeBanner">Native Banner</option>
                     </select>
+                  </div>
+                </div>
+
+                {/* Dedicated Quiz Ad Rule: Custom Ad Count After Every 1 Quiz Play */}
+                <div className="pt-3 border-t border-slate-700/70 space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h5 className="font-bold text-xs sm:text-sm text-amber-300">
+                        কুইজ অ্যাড রুল — প্রতি ১টি কুইজ খেলার পর কাস্টম অ্যাড সংখ্যা
+                      </h5>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        প্রতি ১টি কুইজ প্লে সম্পন্ন হলেই অ্যাডমিন সেট করা কাস্টম সংখ্যা অনুযায়ী (১, ২, ৩ বা যেকোনো সংখ্যা) অ্যাড প্রদর্শিত হবে।
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-[11px] font-bold text-amber-200 self-start sm:self-center shrink-0 tabular-nums">
+                      1 Quiz Play → {quizAdCountDraft} Ad(s)
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[0, 1, 2, 3, 5].map(preset => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          playSound('click');
+                          setQuizAdCountDraft(preset);
+                          setAdsNotice(null);
+                        }}
+                        className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer tabular-nums ${
+                          quizAdCountDraft === preset
+                            ? 'bg-amber-600/30 border-amber-500 text-white shadow-sm'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {preset === 0 ? 'বন্ধ (0)' : `${preset}টি অ্যাড`}
+                      </button>
+                    ))}
+                    <div className="flex items-center gap-2 ml-auto">
+                      <label className="text-xs font-semibold text-slate-300">কাস্টম সংখ্যা:</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={20}
+                        step={1}
+                        onWheel={(e) => e.currentTarget.blur()}
+                        value={quizAdCountDraft}
+                        onChange={e => {
+                          const parsed = Math.floor(Number(e.target.value));
+                          setQuizAdCountDraft(Number.isFinite(parsed) ? Math.max(0, Math.min(20, parsed)) : 0);
+                          setAdsNotice(null);
+                        }}
+                        className="w-20 px-3 py-2 rounded-xl bg-slate-900 border border-amber-500/50 focus:border-amber-400 text-xs sm:text-sm font-bold text-white outline-none font-mono tabular-nums"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -5947,257 +6073,6 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                 </button>
               </div>
             </form>
-          )}
-
-          {/* TAB 15: REFERRAL SECURITY & PENDING REVIEW (REFERRAL GUARD) */}
-          {activeTab === 'referrals' && (
-            <div className="space-y-4">
-              {/* Header */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-rose-950/50 via-slate-800/90 to-amber-950/30 border border-rose-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-11 h-11 rounded-2xl bg-rose-500/20 border border-rose-500/50 text-rose-300 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h3 className="font-black text-sm sm:text-base text-white">
-                      রেফারেল সিকিউরিটি ও পেন্ডিং রিভিউ (Referral Anti-Fraud Queue)
-                    </h3>
-                    <p className="text-xs text-slate-300 mt-1">
-                      সকল বৈধ রেফারেল রেজিস্ট্রেশনে নতুন ইউজার এবং রেফারার সাথে সাথেই অটোমেটিক ৳২.০০ বোনাস পান (কোনো পেন্ডিং হোল্ড ছাড়াই)।
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs font-mono">
-                  <span className="px-3 py-1.5 rounded-xl bg-rose-950 border border-rose-700 text-rose-300 font-bold">
-                    হোল্ড: {pendingFlaggedReferrals.length}
-                  </span>
-                  <span className="px-3 py-1.5 rounded-xl bg-emerald-950 border border-emerald-700 text-emerald-300 font-bold">
-                    অনুমোদিত: {approvedReferrals.length}
-                  </span>
-                  <span className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 font-bold">
-                    বাতিল: {rejectedReferrals.length}
-                  </span>
-                </div>
-              </div>
-
-              {/* Filter Sub-Tabs */}
-              <div className="flex flex-wrap gap-2">
-                {(
-                  [
-                    { key: 'flagged_pending', label: `হোল্ড / রিভিউ পেন্ডিং (${pendingFlaggedReferrals.length})` },
-                    { key: 'approved', label: `অনুমোদিত (${approvedReferrals.length})` },
-                    { key: 'rejected', label: `বাতিলকৃত (${rejectedReferrals.length})` },
-                    { key: 'all', label: `সকল (${referrals.length})` }
-                  ] as const
-                ).map(tabItem => (
-                  <button
-                    key={tabItem.key}
-                    type="button"
-                    onClick={() => { playSound('click'); setReferralFilter(tabItem.key); }}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                      referralFilter === tabItem.key
-                        ? 'bg-rose-600 border-rose-500 text-white shadow-md shadow-rose-600/25'
-                        : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    {tabItem.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Records List */}
-              {(() => {
-                const visibleList = referrals.filter(item => {
-                  if (referralFilter === 'flagged_pending') return item.status === 'flagged_pending';
-                  if (referralFilter === 'approved') return item.status === 'approved_auto' || item.status === 'approved_admin';
-                  if (referralFilter === 'rejected') return item.status === 'rejected';
-                  return true;
-                });
-
-                const reasonLabels: Record<string, string> = {
-                  multi_account_same_device_fingerprint: 'একই ডিভাইস ফিঙ্গারপ্রিন্টে একাধিক অ্যাকাউন্ট',
-                  multi_account_same_browser_storage: 'একই ব্রাউজারে পূর্বের অ্যাকাউন্ট পাওয়া গেছে',
-                  rapid_signup_same_device_fingerprint: 'একই ডিভাইসে খুব দ্রুত একাধিক সাইন-আপ',
-                  rapid_signup_same_browser: 'একই ব্রাউজারে দ্রুত সাইন-আপ প্যাটার্ন',
-                  automated_webdriver_detected: 'অটোমেটেড ওয়েবড্রাইভার / বট শনাক্ত',
-                  headless_automation_user_agent: 'হেডলেস / অটোমেশন ব্রাউজার শনাক্ত',
-                  missing_browser_languages: 'ব্রাউজার ল্যাঙ্গুয়েজ সিগন্যাল অনুপস্থিত',
-                  invalid_screen_dimensions: 'অস্বাভাবিক স্ক্রিন রেজোলিউশন (বট সন্দেহ)',
-                  referrer_verification_required: 'রেফারার অ্যাকাউন্ট যাচাই প্রয়োজন'
-                };
-
-                if (visibleList.length === 0) {
-                  return (
-                    <div className="p-10 text-center rounded-2xl bg-slate-800/40 border border-slate-700/70 text-slate-400 text-xs">
-                      এই ক্যাটাগরিতে কোনো রেফারেল রেকর্ড পাওয়া যায়নি।
-                    </div>
-                  );
-                }
-
-                return (
-                  <div className="space-y-3">
-                    {visibleList.map(rec => {
-                      const isPending = rec.status === 'flagged_pending';
-                      const isBusy = busyReferralId === rec.referredUserId;
-                      return (
-                        <div
-                          key={rec.id}
-                          className={`p-4 rounded-2xl border space-y-3 ${
-                            isPending
-                              ? 'bg-rose-950/20 border-rose-500/40'
-                              : rec.status === 'rejected'
-                                ? 'bg-slate-800/60 border-slate-700'
-                                : 'bg-emerald-950/20 border-emerald-500/30'
-                          }`}
-                        >
-                          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                            <div className="space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span
-                                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                                    rec.status === 'flagged_pending'
-                                      ? 'bg-rose-500 text-white'
-                                      : rec.status === 'rejected'
-                                        ? 'bg-slate-700 text-slate-300'
-                                        : 'bg-emerald-500 text-slate-950'
-                                  }`}
-                                >
-                                  {rec.status === 'flagged_pending'
-                                    ? 'হোল্ড (রিভিউ পেন্ডিং)'
-                                    : rec.status === 'approved_auto'
-                                      ? 'ক্লিন • অটো অনুমোদিত'
-                                      : rec.status === 'approved_admin'
-                                        ? 'অ্যাডমিন অনুমোদিত'
-                                        : 'বাতিলকৃত'}
-                                </span>
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 border border-amber-500/40 text-amber-300 font-mono">
-                                  বোনাস: ৳{Number(rec.bonusAmount || 2).toFixed(2)} {rec.bonusCredited ? '✓ ক্রেডিট হয়েছে' : '• হোল্ড'}
-                                </span>
-                                <span className="text-[11px] text-slate-400 flex items-center gap-1">
-                                  <Clock className="w-3 h-3" />
-                                  {rec.date}
-                                </span>
-                              </div>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
-                                <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-700/80">
-                                  <div className="text-[10px] text-slate-400">রেফারার (যিনি বোনাস পাবেন)</div>
-                                  <div className="font-bold text-white truncate">{rec.referrerName}</div>
-                                  <div className="text-[10px] font-mono text-emerald-400 truncate">ID: {rec.referrerId}</div>
-                                </div>
-                                <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-700/80">
-                                  <div className="text-[10px] text-slate-400">নতুন ইউজার (রেফার্ড অ্যাকাউন্ট)</div>
-                                  <div className="font-bold text-white truncate">{rec.referredUserName}</div>
-                                  <div className="text-[10px] font-mono text-cyan-400 truncate">UID: {rec.referredUserId}</div>
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Actions */}
-                            {isPending && (
-                              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={async () => {
-                                    if (!onApproveReferral) return;
-                                    setBusyReferralId(rec.referredUserId);
-                                    try {
-                                      await onApproveReferral(rec.referredUserId);
-                                    } finally {
-                                      setBusyReferralId(null);
-                                    }
-                                  }}
-                                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
-                                >
-                                  <CheckCircle2 className="w-4 h-4" />
-                                  <span>{isBusy ? 'প্রসেস হচ্ছে...' : 'অনুমোদন (+৳২.০০)'}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => {
-                                    playSound('click');
-                                    setRejectingReferralId(
-                                      rejectingReferralId === rec.referredUserId ? null : rec.referredUserId
-                                    );
-                                  }}
-                                  className="px-3.5 py-2 rounded-xl bg-rose-600/90 hover:bg-rose-600 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
-                                >
-                                  <XCircle className="w-4 h-4" />
-                                  <span>বাতিল</span>
-                                </button>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Device Fingerprint & Suspicion Details */}
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-slate-700/60 text-[11px] text-slate-300">
-                            <div className="flex items-center gap-2 font-mono text-slate-400 flex-wrap">
-                              <Smartphone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                              <span>FP: {rec.deviceHash || '—'}</span>
-                              <span>•</span>
-                              <span>Marker: {rec.deviceMarkerId || '—'}</span>
-                            </div>
-
-                            {rec.rejectReason && (
-                              <span className="text-rose-300 font-semibold">
-                                বাতিলের কারণ: {rec.rejectReason}
-                              </span>
-                            )}
-                          </div>
-
-                          {rec.suspicionReasons && rec.suspicionReasons.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {rec.suspicionReasons.map((reason, idx) => (
-                                <span
-                                  key={idx}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-950/80 border border-rose-500/40 text-rose-200 text-[11px] font-semibold"
-                                >
-                                  <AlertTriangle className="w-3 h-3 text-rose-400 shrink-0" />
-                                  {reasonLabels[reason] || reason}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-
-                          {/* Inline Reject Confirmation */}
-                          {isPending && rejectingReferralId === rec.referredUserId && (
-                            <div className="p-3 rounded-xl bg-slate-900 border border-rose-500/40 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                              <input
-                                type="text"
-                                value={referralRejectReason}
-                                onChange={e => setReferralRejectReason(e.target.value)}
-                                placeholder="বাতিলের কারণ লিখুন..."
-                                className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white outline-none focus:border-rose-500"
-                              />
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={async () => {
-                                  if (!onRejectReferral) return;
-                                  setBusyReferralId(rec.referredUserId);
-                                  try {
-                                    await onRejectReferral(rec.referredUserId, referralRejectReason);
-                                    setRejectingReferralId(null);
-                                  } finally {
-                                    setBusyReferralId(null);
-                                  }
-                                }}
-                                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-bold text-xs cursor-pointer"
-                              >
-                                {isBusy ? 'বাতিল হচ্ছে...' : 'নিশ্চিত বাতিল'}
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })()}
-            </div>
           )}
 
         </div>

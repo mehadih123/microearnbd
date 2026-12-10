@@ -215,8 +215,8 @@ export const Footer: React.FC<FooterProps> = ({
             <div className="space-y-2.5 text-sm text-slate-600 dark:text-slate-300">
               <div className="flex items-center gap-2">
                 <Mail className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <a href="mailto:support@microearnbd.com" className="hover:text-emerald-600 font-mono">
-                  support@microearnbd.com
+                <a href="mailto:microearnbd.official@gmail.com" className="hover:text-emerald-600 font-mono break-all">
+                  microearnbd.official@gmail.com
                 </a>
               </div>
               <div className="flex items-center gap-2">
@@ -225,7 +225,7 @@ export const Footer: React.FC<FooterProps> = ({
                   onClick={() => { playSound('click'); onOpenSupport(); }}
                   className="hover:text-emerald-600 cursor-pointer text-left"
                 >
-                  {isBn ? 'টেলিগ্রাম ও হোয়াটসঅ্যাপ সাপোর্ট' : 'Telegram & WhatsApp Support'}
+                  {isBn ? 'টেলিগ্রাম ও কমিউনিটি সাপোর্ট' : 'Telegram & Community Support'}
                 </button>
               </div>
             </div>

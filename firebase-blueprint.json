@@ -337,7 +337,7 @@
         },
         "customProofLabel": {
           "type": "string",
-          "maxLength": 200
+          "maxLength": 250
         },
         "targetUrl": {
           "type": "string",
@@ -1240,6 +1240,10 @@
           ],
           "maxLength": 32,
           "description": "Selected banner unit to show inside the task submission ad modal (default banner300x250)."
+        },
+        "quizAdCount": {
+          "type": "integer",
+          "description": "Number of ads to show after every 1 quiz play (0 to 20, default 1)."
         },
         "updatedBy": {
           "type": "string",

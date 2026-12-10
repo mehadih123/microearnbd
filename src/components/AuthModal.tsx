@@ -25,7 +25,9 @@ import {
   ensureFirestoreUserProfile,
   savePendingSignupProfile,
   clearPendingSignupProfile,
-  formatFirebaseAuthErrorMessage
+  formatFirebaseAuthErrorMessage,
+  checkUniqueAccountAvailability,
+  checkEmailExistsInRegistry
 } from '../firebase';
 import { UserAccount, Language } from '../types';
 import { playSound } from '../utils/audio';
@@ -116,22 +118,40 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const resolveLoginError = async (err: unknown, userEmail: string): Promise<string> => {
     const code = (err as { code?: string })?.code || '';
     if (code === 'auth/user-not-found') {
-      return isBn ? 'এই জিমেইলে কোনো একাউন্ট নেই' : 'No account found for this Gmail/Email.';
+      return isBn
+        ? 'এই ইমেইল ঠিকানায় কোনো অ্যাকাউন্ট পাওয়া যায়নি। সঠিক ইমেইল দিন অথবা নতুন অ্যাকাউন্ট রেজিস্টার করুন।'
+        : 'No account found for this email address.';
     }
     if (code === 'auth/wrong-password') {
-      return isBn ? 'আপনার সঠিক পিন/পাসওয়ার্ড দিয়ে প্রবেশ করুন' : 'Please enter your correct PIN/password.';
+      return isBn
+        ? 'পাসওয়ার্ডটি ভুল হয়েছে! অনুগ্রহ করে সঠিক পাসওয়ার্ড দিয়ে আবার চেষ্টা করুন।'
+        : 'Incorrect password! Please try again.';
     }
     if (code === 'auth/invalid-credential' || code === 'auth/invalid-login-credentials') {
       try {
+        const existsInRegistry = await checkEmailExistsInRegistry(userEmail);
+        if (existsInRegistry === true) {
+          return isBn
+            ? 'পাসওয়ার্ডটি ভুল হয়েছে! অনুগ্রহ করে সঠিক পাসওয়ার্ড দিয়ে আবার চেষ্টা করুন।'
+            : 'Incorrect password! Please try again.';
+        }
         const methods = await fetchSignInMethodsForEmail(auth, userEmail);
-        if (!methods || methods.length === 0) {
-          return isBn ? 'এই জিমেইলে কোনো একাউন্ট নেই' : 'No account found for this Gmail/Email.';
-        } else {
-          return isBn ? 'আপনার সঠিক পিন/পাসওয়ার্ড দিয়ে প্রবেশ করুন' : 'Please enter your correct PIN/password.';
+        if (methods && methods.length > 0) {
+          return isBn
+            ? 'পাসওয়ার্ডটি ভুল হয়েছে! অনুগ্রহ করে সঠিক পাসওয়ার্ড দিয়ে আবার চেষ্টা করুন।'
+            : 'Incorrect password! Please try again.';
+        }
+        if (existsInRegistry === false) {
+          return isBn
+            ? 'এই ইমেইল ঠিকানায় কোনো অ্যাকাউন্ট পাওয়া যায়নি। সঠিক ইমেইল দিন অথবা নতুন অ্যাকাউন্ট রেজিস্টার করুন।'
+            : 'No account found for this email address.';
         }
       } catch {
-        return isBn ? 'আপনার সঠিক পিন/পাসওয়ার্ড দিয়ে প্রবেশ করুন' : 'Please enter your correct PIN/password.';
+        // Fallback below
       }
+      return isBn
+        ? 'ইমেইল অথবা পাসওয়ার্ড সঠিক নয়। অনুগ্রহ করে তথ্য যাচাই করে আবার চেষ্টা করুন।'
+        : 'Invalid email or password. Please check your credentials and try again.';
     }
     return mapFirebaseAuthError(err);
   };
@@ -183,6 +203,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     try {
       if (mode === 'signup') {
+        const { emailTaken, phoneTaken } = await checkUniqueAccountAvailability(trimmedEmail, cleanPhone);
+        if (emailTaken) {
+          setError(
+            isBn
+              ? 'এই ইমেইল ঠিকানা দিয়ে ইতিমধ্যে একটি অ্যাকাউন্ট তৈরি করা হয়েছে। অনুগ্রহ করে লগইন করুন অথবা অন্য ইমেইল ব্যবহার করুন।'
+              : 'An account is already registered with this email address.'
+          );
+          playSound('error');
+          setIsLoading(false);
+          return;
+        }
+        if (phoneTaken) {
+          setError(
+            isBn
+              ? 'এই মোবাইল নম্বর দিয়ে ইতিমধ্যে একটি অ্যাকাউন্ট নিবন্ধিত রয়েছে। একটি মোবাইল নম্বর দিয়ে সর্বোচ্চ ১টি অ্যাকাউন্টই খোলা যাবে।'
+              : 'An account is already registered with this phone number.'
+          );
+          playSound('error');
+          setIsLoading(false);
+          return;
+        }
+
         const cred = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
         await updateProfile(cred.user, { displayName: name.trim() });
         savePendingSignupProfile({
@@ -664,8 +706,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     </p>
                     <p className="text-emerald-700 dark:text-emerald-300 font-semibold mt-0.5">
                       {isBn
-                        ? 'রেজিস্ট্রেশন সম্পন্ন হলেই আপনার মেইন ব্যালেন্সে সরাসরি ৳২.০০ বোনাস যোগ হবে!'
-                        : 'Complete registration to receive an instant ৳2.00 bonus in your main balance!'}
+                        ? 'রেজিস্ট্রেশন সম্পন্ন হলেই আপনার রেফারার তাৎক্ষণিকভাবে সরাসরি ৳২.০০ বোনাস পাবেন!'
+                        : 'Complete registration so your referrer receives an instant ৳2.00 bonus directly!'}
                     </p>
                   </div>
                 </div>

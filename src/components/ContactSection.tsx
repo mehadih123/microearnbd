@@ -171,15 +171,18 @@ export const ContactSection: React.FC<ContactSectionProps> = ({ onShowToast, onC
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5 text-slate-600 dark:text-slate-300">
+              <a
+                href="mailto:microearnbd.official@gmail.com"
+                className="flex items-center gap-2.5 text-slate-600 dark:text-slate-300 hover:text-cyan-600 transition-colors"
+              >
                 <div className="w-8 h-8 rounded-xl bg-cyan-100 dark:bg-cyan-950/60 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shrink-0">
                   <Mail className="w-4 h-4" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-[10px] text-slate-400">সাপোর্ট ইমেইল</div>
-                  <div className="font-bold">support@microearnbd.com</div>
+                  <div className="font-bold font-mono truncate">microearnbd.official@gmail.com</div>
                 </div>
-              </div>
+              </a>
             </div>
 
           </div>

@@ -2073,7 +2073,7 @@ export async function createFirestoreMicroJob(job: MicroJob, authorId: string): 
         )
       ).slice(0, 4)
     : [];
-  const safeCustomProofLabel = job.customProofLabel ? truncateStr(job.customProofLabel, 200) : '';
+  const safeCustomProofLabel = job.customProofLabel ? truncateStr(job.customProofLabel, 250) : '';
 
   if (job.titleEn) payload.titleEn = truncateStr(job.titleEn, 240);
   if (typeof job.isUserGenerated === 'boolean') payload.isUserGenerated = job.isUserGenerated;
@@ -2506,7 +2506,7 @@ export async function createFirestoreUserJobWithTx(
         )
       ).slice(0, 4)
     : [];
-  const safeCustomProofLabel = job.customProofLabel ? truncateStr(job.customProofLabel, 200) : '';
+  const safeCustomProofLabel = job.customProofLabel ? truncateStr(job.customProofLabel, 250) : '';
 
   if (job.titleEn) jobPayload.titleEn = truncateStr(job.titleEn, 240);
   if (typeof job.isUserGenerated === 'boolean') jobPayload.isUserGenerated = job.isUserGenerated;
@@ -3229,6 +3229,10 @@ function sanitizeTaskAdSlot(raw: unknown): TaskAdSlotKey {
   return 'banner300x250';
 }
 
+function sanitizeQuizAdInterval(raw: unknown): 1 | 2 | 3 {
+  return raw === 2 ? 2 : raw === 3 ? 3 : 1;
+}
+
 function sanitizeQuizAdCount(raw: unknown): number {
   const num = Number(raw);
   if (!Number.isFinite(num)) return 1;
@@ -3262,6 +3266,7 @@ export const DEFAULT_ADS_CONFIG: AdsConfig = {
   visibleBoxes: [...ALL_AD_BOX_KEYS],
   taskAdInterval: 2,
   taskAdSlot: 'banner300x250',
+  quizAdInterval: 1,
   quizAdCount: 1
 };
 
@@ -3299,6 +3304,7 @@ export async function saveAdsConfigToFirestore(config: AdsConfig): Promise<AdsCo
   const visibleBoxes = sanitizeVisibleBoxes(config.visibleBoxes);
   const taskAdInterval = sanitizeTaskAdInterval(config.taskAdInterval);
   const taskAdSlot = sanitizeTaskAdSlot(config.taskAdSlot);
+  const quizAdInterval = sanitizeQuizAdInterval(config.quizAdInterval);
   const quizAdCount = sanitizeQuizAdCount(config.quizAdCount);
 
   const payload = {
@@ -3329,6 +3335,7 @@ export async function saveAdsConfigToFirestore(config: AdsConfig): Promise<AdsCo
     visibleBoxes,
     taskAdInterval,
     taskAdSlot,
+    quizAdInterval,
     quizAdCount,
     updatedBy: sanitizeId(adminUser.uid),
     updatedAt: serverTimestamp()
@@ -3363,6 +3370,7 @@ export async function saveAdsConfigToFirestore(config: AdsConfig): Promise<AdsCo
       visibleBoxes: payload.visibleBoxes,
       taskAdInterval: payload.taskAdInterval,
       taskAdSlot: payload.taskAdSlot,
+      quizAdInterval: payload.quizAdInterval,
       quizAdCount: payload.quizAdCount,
       updatedBy: payload.updatedBy,
       updatedAtMs: Date.now()
@@ -3425,6 +3433,7 @@ export function subscribeAdsConfig(onUpdate: (config: AdsConfig) => void): () =>
         visibleBoxes: sanitizeVisibleBoxes(data.visibleBoxes),
         taskAdInterval: sanitizeTaskAdInterval(data.taskAdInterval),
         taskAdSlot: sanitizeTaskAdSlot(data.taskAdSlot),
+        quizAdInterval: sanitizeQuizAdInterval(data.quizAdInterval),
         quizAdCount: sanitizeQuizAdCount(data.quizAdCount),
         updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
         updatedAtMs
@@ -3432,7 +3441,6 @@ export function subscribeAdsConfig(onUpdate: (config: AdsConfig) => void): () =>
     },
     err => {
       console.warn('Ads config live listener notice:', err);
-      onUpdate(DEFAULT_ADS_CONFIG);
     }
   );
 }

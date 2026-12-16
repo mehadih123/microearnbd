@@ -175,11 +175,6 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
                   +২০ কয়েন
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {isBn
-                  ? 'বাংলা সাধারণ জ্ঞান কুইজ • +২০ কয়েন'
-                  : 'Bengali General Knowledge Quiz • +20 Coins'}
-              </p>
             </div>
           </div>
 
@@ -309,8 +304,8 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
                 <Loader2 className="w-8 h-8 text-amber-500 animate-spin" />
                 <p className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300">
                   {isBn
-                    ? 'সার্ভার থেকে নতুন কুইজ প্রশ্ন লোড হচ্ছে...'
-                    : 'Fetching dynamic quiz questions from API...'}
+                    ? 'নতুন প্রশ্ন লোড হচ্ছে...'
+                    : 'Loading quiz questions...'}
                 </p>
               </div>
             ) : (
@@ -319,8 +314,8 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
                 <p className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 max-w-xs">
                   {errorMsg ||
                     (isBn
-                      ? 'এক্সটার্নাল কুইজ API থেকে প্রশ্ন পাওয়া যায়নি।'
-                      : 'Could not load questions from external Quiz API.')}
+                      ? 'প্রশ্ন লোড করা যায়নি। আবার চেষ্টা করুন।'
+                      : 'Could not load quiz questions. Please retry.')}
                 </p>
                 <button
                   type="button"
@@ -331,7 +326,7 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
                   className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  <span>{isBn ? 'আবার চেষ্টা করুন' : 'Retry API Fetch'}</span>
+                  <span>{isBn ? 'আবার চেষ্টা করুন' : 'Retry'}</span>
                 </button>
               </div>
             )}
@@ -356,8 +351,8 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
 
           <p className="text-[11px] text-center text-slate-400 dark:text-slate-500">
             {isBn
-              ? 'ডাইনামিক কুইজ জোন • শুধুমাত্র সঠিক উত্তরের জন্যই কয়েন প্রদান করা হয়'
-              : 'Dynamic quiz zone • Coins are awarded strictly for accurate answers'}
+              ? 'শুধুমাত্র সঠিক উত্তরের জন্যই কয়েন প্রদান করা হয়'
+              : 'Coins are awarded for accurate answers'}
           </p>
 
         </div>

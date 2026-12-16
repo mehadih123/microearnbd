@@ -1,7 +1,8 @@
 import React from 'react';
-import { X, ShieldCheck, CheckCircle2, Lock, AlertTriangle, ArrowRight, DollarSign } from 'lucide-react';
+import { X, ShieldCheck, CheckCircle2, Lock, AlertTriangle, DollarSign, Facebook, ExternalLink } from 'lucide-react';
 import { Language } from '../types';
 import { playSound } from '../utils/audio';
+import { PLATFORM_RULES } from '../config/platformRules';
 
 interface RulesModalProps {
   isOpen: boolean;
@@ -71,7 +72,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({ isOpen, onClose, languag
               <span>২. মাইক্রো-জব সততা ও প্রুফ যাচাই</span>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300">
-              মাইক্রো-জবে কাজের নির্দেশনা অনুযায়ী সঠিক স্ক্রিনশট বা ইউজারনেম জমা দিতে হবে। কোনো ভুয়া বা ফেক প্রুফ দিলে একাউন্ট সাসপেন্ড হতে পারে।
+              মাইক্রো-জবে কাজের নির্দেশনা অনুযায়ী সঠিক স্ক্রিনশট, ইউজারনেম, কমেন্ট বা কাস্টম প্রুফ জমা দিতে হবে (ওয়ার্কারদের কোনো পেমেন্ট TrxID দিতে হয় না)। কোনো ভুয়া বা ফেক প্রুফ দিলে একাউন্ট সাসপেন্ড হতে পারে।
             </p>
           </div>
 
@@ -82,25 +83,38 @@ export const RulesModal: React.FC<RulesModalProps> = ({ isOpen, onClose, languag
               <span>৩. কাজ পোস্টকারী বায়ারদের নির্দেশিকা</span>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300">
-              কাজ পোস্ট করার সময় নির্ধারিত অফিশিয়াল বিকাশ নম্বরে পেমেন্ট করে সঠিক TrxID সাবমিট করতে হবে। এডমিন টিম ট্রানজেকশন ম্যাচ করার পর কাজটি লাইভ করা হয়।
+              কাজ পোস্ট করার সময় নির্ধারিত অফিশিয়াল বিকাশ নম্বরে (মোট ওয়ার্কার বাজেট + {PLATFORM_RULES.microJobVerificationFeePercent}% প্ল্যাটফর্ম ভেরিফিকেশন ফি) পেমেন্ট করে সঠিক TrxID সাবমিট করতে হবে। এডমিন রিভিউ ও রেট যাচাই শেষে কাজটি লাইভ করা হয়।
             </p>
           </div>
 
-          {/* Withdrawal Guarantee */}
+          {/* Referral & Withdrawal Guarantee */}
           <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 space-y-2">
             <div className="flex items-center gap-2 font-bold text-amber-800 dark:text-amber-300">
               <ShieldCheck className="w-4 h-4" />
-              <span>৪. ০% ফি তে ইনস্ট্যান্ট উইথড্রয়াল গ্যারান্টি</span>
+              <span>৪. রেফারেল বোনাস ও {PLATFORM_RULES.withdrawalFeePercent}% ফি ক্যাশআউট</span>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300">
-              উত্তোলনের জন্য কোনো সার্ভিস চার্জ কাটা হয় না। বিকাশ, নগদ ও রকেটে সর্বনিম্ন ১০০ টাকা হলেই দিনে যেকোনো সময় ক্যাশআউট করা যায়।
+              বৈধ রেফারেল লিংকে নতুন সদস্য নিবন্ধন করলে রেফারারের অ্যাকাউন্টে তাৎক্ষণিক <strong>৳{PLATFORM_RULES.referralBonusBdt}</strong> বোনাস যোগ হয়। উত্তোলনের জন্য কোনো সার্ভিস চার্জ নেই—সর্বনিম্ন <strong>৳{PLATFORM_RULES.minWithdrawalBdt}</strong> হলেই {PLATFORM_RULES.withdrawalMethod} নম্বরে ক্যাশআউট করা যায়।
             </p>
           </div>
 
         </div>
 
-        <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 flex justify-end shrink-0">
+        <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+          <a
+            href={PLATFORM_RULES.facebookUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => playSound('click')}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-sm transition-colors cursor-pointer"
+          >
+            <Facebook className="w-4 h-4 shrink-0" />
+            <span>{isBn ? 'অফিসিয়াল ফেসবুক পেজ' : 'Official Facebook'}</span>
+            <ExternalLink className="w-3.5 h-3.5 opacity-85 shrink-0" />
+          </a>
+
           <button
+            type="button"
             onClick={() => { playSound('click'); onClose(); }}
             className="px-5 py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold text-xs cursor-pointer"
           >

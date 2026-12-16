@@ -1,10 +1,8 @@
 import React from 'react';
-import { 
-  Home, 
-  Wallet, 
-  Calculator,
-  HelpCircle,
-  ShieldCheck,
+import {
+  Home,
+  ShoppingBag,
+  Wallet,
   User
 } from 'lucide-react';
 import { AppTab, Language, UserAccount } from '../types';
@@ -13,9 +11,6 @@ import { playSound } from '../utils/audio';
 interface BottomNavBarProps {
   activeTab: AppTab;
   onSelectTab: (tab: AppTab) => void;
-  onOpenMathTask: () => void;
-  onOpenQuizJob: () => void;
-  onOpenCaptcha: () => void;
   onOpenWallet: () => void;
   onOpenProfile: () => void;
   language: Language;
@@ -25,9 +20,6 @@ interface BottomNavBarProps {
 export const BottomNavBar: React.FC<BottomNavBarProps> = ({
   activeTab,
   onSelectTab,
-  onOpenMathTask,
-  onOpenQuizJob,
-  onOpenCaptcha,
   onOpenWallet,
   onOpenProfile,
   language,
@@ -36,101 +28,79 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
   const isBn = language === 'bn';
 
   return (
-    <nav 
-      className="fixed bottom-0 left-0 right-0 mx-auto z-50 w-full max-w-[460px] overflow-hidden bg-white/95 dark:bg-slate-900/95 backdrop-blur-lg border-t border-x-0 sm:border-x border-slate-200/90 dark:border-slate-800 shadow-[0_-4px_25px_rgba(0,0,0,0.08)] px-1.5 pt-1.5 pb-[calc(env(safe-area-inset-bottom,0px)+0.55rem)] transition-colors duration-300"
+    <nav
+      className="fixed bottom-0 left-0 right-0 mx-auto z-50 w-full max-w-[460px] overflow-hidden bg-white/95 dark:bg-slate-900/95 backdrop-blur-lg border-t border-x-0 sm:border-x border-slate-200/90 dark:border-slate-800 shadow-[0_-4px_25px_rgba(0,0,0,0.08)] px-2.5 pt-2 pb-[calc(env(safe-area-inset-bottom,0px)+0.65rem)] transition-colors duration-300"
       aria-label="Mobile Bottom Navigation"
     >
-      <div className="flex items-center justify-around w-full gap-0.5 min-w-0">
-        
+      <div className="grid grid-cols-4 items-center w-full gap-1.5 min-w-0">
+
         {/* 1. Home Tab */}
         <button
+          type="button"
           onClick={() => {
             playSound('click');
             onSelectTab('home');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
-          className={`flex-1 min-w-0 min-h-[48px] flex flex-col items-center justify-center py-1 px-0.5 rounded-xl transition-all cursor-pointer relative ${
+          className={`min-w-0 min-h-[58px] flex flex-col items-center justify-center py-2 px-1.5 rounded-2xl transition-all cursor-pointer active:scale-[0.97] ${
             activeTab === 'home'
-              ? 'text-emerald-600 dark:text-emerald-400 font-bold bg-emerald-50/70 dark:bg-emerald-950/30'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              ? 'text-emerald-600 dark:text-emerald-400 font-extrabold bg-emerald-50/90 dark:bg-emerald-950/40'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
           }`}
         >
-          <Home className="w-5 h-5 shrink-0" />
-          <span className="text-[10px] min-[390px]:text-[11px] font-bold mt-0.5 truncate max-w-full tracking-tight">
+          <Home className="w-6 h-6 shrink-0" />
+          <span className="text-[11px] min-[390px]:text-xs font-extrabold mt-1 whitespace-nowrap truncate max-w-full tracking-tight">
             {isBn ? 'হোম' : 'Home'}
           </span>
         </button>
 
-        {/* 2. Separate Math Task Button */}
+        {/* 2. Reselling Tab */}
         <button
+          type="button"
           onClick={() => {
             playSound('click');
-            if (!currentUser) onOpenProfile();
-            else onOpenMathTask();
+            onSelectTab('resell');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
-          className="flex-1 min-w-0 min-h-[48px] flex flex-col items-center justify-center py-1 px-0.5 rounded-xl text-teal-600 dark:text-teal-400 font-bold hover:bg-teal-50/60 dark:hover:bg-teal-950/30 transition-all cursor-pointer"
+          className={`min-w-0 min-h-[58px] flex flex-col items-center justify-center py-2 px-1.5 rounded-2xl transition-all cursor-pointer active:scale-[0.97] ${
+            activeTab === 'resell'
+              ? 'text-teal-600 dark:text-teal-400 font-extrabold bg-teal-50/90 dark:bg-teal-950/40'
+              : 'text-teal-700 dark:text-teal-400 hover:bg-teal-50/70 dark:hover:bg-teal-950/30'
+          }`}
         >
-          <Calculator className="w-5 h-5 shrink-0" />
-          <span className="text-[10px] min-[390px]:text-[11px] font-bold mt-0.5 truncate max-w-full tracking-tight">
-            {isBn ? 'ম্যাথ' : 'Math'}
+          <ShoppingBag className="w-6 h-6 shrink-0" />
+          <span className="text-[11px] min-[390px]:text-xs font-extrabold mt-1 whitespace-nowrap truncate max-w-full tracking-tight">
+            {isBn ? 'রিসেলিং' : 'Reselling'}
           </span>
         </button>
 
-        {/* 3. Separate Quiz Job Button */}
+        {/* 3. Wallet & Cashout Tab */}
         <button
-          onClick={() => {
-            playSound('click');
-            if (!currentUser) onOpenProfile();
-            else onOpenQuizJob();
-          }}
-          className="flex-1 min-w-0 min-h-[48px] flex flex-col items-center justify-center py-1 px-0.5 rounded-xl text-amber-600 dark:text-amber-400 font-bold hover:bg-amber-50/60 dark:hover:bg-amber-950/30 transition-all cursor-pointer"
-        >
-          <HelpCircle className="w-5 h-5 shrink-0" />
-          <span className="text-[10px] min-[390px]:text-[11px] font-bold mt-0.5 truncate max-w-full tracking-tight">
-            {isBn ? 'কুইজ' : 'Quiz'}
-          </span>
-        </button>
-
-        {/* 4. Separate Captcha Solving Button */}
-        <button
-          onClick={() => {
-            playSound('click');
-            if (!currentUser) onOpenProfile();
-            else onOpenCaptcha();
-          }}
-          className="flex-1 min-w-0 min-h-[48px] flex flex-col items-center justify-center py-1 px-0.5 rounded-xl text-indigo-600 dark:text-indigo-400 font-bold hover:bg-indigo-50/60 dark:hover:bg-indigo-950/30 transition-all cursor-pointer"
-        >
-          <ShieldCheck className="w-5 h-5 shrink-0" />
-          <span className="text-[10px] min-[390px]:text-[11px] font-bold mt-0.5 truncate max-w-full tracking-tight">
-            {isBn ? 'ক্যাপচা' : 'Captcha'}
-          </span>
-        </button>
-
-        {/* 5. Wallet & Cashout Tab */}
-        <button
+          type="button"
           onClick={() => {
             playSound('click');
             if (!currentUser) onOpenProfile();
             else onOpenWallet();
           }}
-          className="flex-1 min-w-0 min-h-[48px] flex flex-col items-center justify-center py-1 px-0.5 rounded-xl text-pink-600 dark:text-pink-400 font-bold hover:bg-pink-50/60 dark:hover:bg-pink-950/30 transition-all cursor-pointer"
+          className="min-w-0 min-h-[58px] flex flex-col items-center justify-center py-2 px-1.5 rounded-2xl text-pink-600 dark:text-pink-400 font-bold hover:bg-pink-50/70 dark:hover:bg-pink-950/30 transition-all cursor-pointer active:scale-[0.97]"
         >
-          <Wallet className="w-5 h-5 shrink-0" />
-          <span className="text-[10px] min-[390px]:text-[11px] font-bold mt-0.5 truncate max-w-full tracking-tight">
+          <Wallet className="w-6 h-6 shrink-0" />
+          <span className="text-[11px] min-[390px]:text-xs font-extrabold mt-1 whitespace-nowrap truncate max-w-full tracking-tight">
             {isBn ? 'ওয়ালেট' : 'Wallet'}
           </span>
         </button>
 
-        {/* 6. Profile Tab */}
+        {/* 4. Profile Tab */}
         <button
+          type="button"
           onClick={() => {
             playSound('click');
             onOpenProfile();
           }}
-          className="flex-1 min-w-0 min-h-[48px] flex flex-col items-center justify-center py-1 px-0.5 rounded-xl text-slate-700 dark:text-slate-300 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer"
+          className="min-w-0 min-h-[58px] flex flex-col items-center justify-center py-2 px-1.5 rounded-2xl text-slate-700 dark:text-slate-300 font-bold hover:bg-slate-100/80 dark:hover:bg-slate-800/70 transition-all cursor-pointer active:scale-[0.97]"
         >
-          <User className="w-5 h-5 shrink-0" />
-          <span className="text-[10px] min-[390px]:text-[11px] font-bold mt-0.5 truncate max-w-full tracking-tight">
+          <User className="w-6 h-6 shrink-0" />
+          <span className="text-[11px] min-[390px]:text-xs font-extrabold mt-1 whitespace-nowrap truncate max-w-full tracking-tight">
             {isBn ? 'প্রোফাইল' : 'Profile'}
           </span>
         </button>

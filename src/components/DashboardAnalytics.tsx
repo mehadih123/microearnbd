@@ -44,7 +44,7 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
 }) => {
   const [filterType, setFilterType] = useState<string>('all');
 
-  const scopedUserId = currentUser?.id || transactions.find(t => Boolean(t.userId))?.userId;
+  const scopedUserId = currentUser?.id ?? null;
   const summary = computeUserHistorySummary(transactions, scopedUserId);
   const activeTransactions = summary.activeTransactions;
 

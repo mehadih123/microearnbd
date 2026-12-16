@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import {
   Send,
   Mail,
-  Youtube,
+  Facebook,
   ExternalLink,
   CheckCircle2,
   Sparkles,
@@ -10,6 +10,13 @@ import {
   Check
 } from 'lucide-react';
 import { playSound } from '../utils/audio';
+import { PLATFORM_RULES } from '../config/platformRules';
+
+const TikTokIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+    <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1v-3.5a6.37 6.37 0 0 0-.79-.05A6.34 6.34 0 0 0 3.15 15.3 6.34 6.34 0 0 0 9.49 21.64a6.34 6.34 0 0 0 6.34-6.34V8.81a8.26 8.26 0 0 0 4.76 1.52V6.88a4.82 4.82 0 0 1-1-.19Z" />
+  </svg>
+);
 
 interface OfficialChannelModalProps {
   onClose: () => void;
@@ -84,12 +91,30 @@ export const OfficialChannelModal: React.FC<OfficialChannelModalProps> = ({ onCl
             </ul>
           </div>
 
-          {/* Official Channels (Telegram, Official Gmail Support, YouTube) */}
+          {/* Official Channels (Facebook, Telegram, TikTok, Official Gmail Support) */}
           <div className="space-y-2.5">
+
+            {/* Facebook Page */}
+            <a
+              href={PLATFORM_RULES.facebookUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => playSound('click')}
+              className="flex items-center justify-between p-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-md transition-all group cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <Facebook className="w-5 h-5 group-hover:scale-110 transition-transform" />
+                <div>
+                  <div>অফিসিয়াল ফেসবুক পেজ</div>
+                  <div className="text-[10px] font-normal opacity-90">নতুন আপডেট ও কমিউনিটিতে যুক্ত হোন</div>
+                </div>
+              </div>
+              <ExternalLink className="w-4 h-4 opacity-80" />
+            </a>
 
             {/* Telegram Channel */}
             <a
-              href="https://t.me"
+              href={PLATFORM_RULES.telegramUrl}
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => playSound('click')}
@@ -99,7 +124,25 @@ export const OfficialChannelModal: React.FC<OfficialChannelModalProps> = ({ onCl
                 <Send className="w-5 h-5 group-hover:scale-110 transition-transform" />
                 <div>
                   <div>অফিসিয়াল টেলিগ্রাম চ্যানেল</div>
-                  <div className="text-[10px] font-normal opacity-90">নতুন পণ্য ও কাজের নিয়মিত আপডেট</div>
+                  <div className="text-[10px] font-normal opacity-90">{PLATFORM_RULES.telegramHandle} • নতুন পণ্য ও কাজের আপডেট</div>
+                </div>
+              </div>
+              <ExternalLink className="w-4 h-4 opacity-80" />
+            </a>
+
+            {/* TikTok Channel */}
+            <a
+              href={PLATFORM_RULES.tiktokUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => playSound('click')}
+              className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-700 text-white font-bold text-xs sm:text-sm shadow-md transition-all group cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <TikTokIcon className="w-5 h-5 group-hover:scale-110 transition-transform" />
+                <div>
+                  <div>অফিসিয়াল টিকটক অ্যাকাউন্ট</div>
+                  <div className="text-[10px] font-normal opacity-90">{PLATFORM_RULES.tiktokHandle} • ভিডিও টিউটোরিয়াল</div>
                 </div>
               </div>
               <ExternalLink className="w-4 h-4 opacity-80" />
@@ -151,23 +194,7 @@ export const OfficialChannelModal: React.FC<OfficialChannelModalProps> = ({ onCl
               </div>
             </div>
 
-            {/* YouTube Channel */}
-            <a
-              href="https://youtube.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => playSound('click')}
-              className="flex items-center justify-between p-3.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs sm:text-sm shadow-md transition-all group cursor-pointer"
-            >
-              <div className="flex items-center gap-3">
-                <Youtube className="w-5 h-5 group-hover:scale-110 transition-transform" />
-                <div>
-                  <div>ইউটিউব টিউটোরিয়াল চ্যানেল</div>
-                  <div className="text-[10px] font-normal opacity-90">রিসেলিং ও কাজের ভিডিও প্রশিক্ষণ</div>
-                </div>
-              </div>
-              <ExternalLink className="w-4 h-4 opacity-80" />
-            </a>
+
 
           </div>
 

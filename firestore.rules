@@ -432,7 +432,7 @@ service cloud.firestore {
           'socialBarEnabled', 'socialBarCode',
           'popunderEnabled', 'popunderCode',
           'visibleBoxes',
-          'taskAdInterval', 'taskAdSlot', 'quizAdCount',
+          'taskAdInterval', 'taskAdSlot', 'quizAdInterval', 'quizAdCount',
           'updatedBy', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -471,6 +471,7 @@ service cloud.firestore {
           data.taskAdSlot.size() <= 32 &&
           data.taskAdSlot in ['banner300x250', 'banner468x60', 'banner160x300', 'banner160x600', 'banner320x50', 'banner728x90', 'nativeBanner']
         ))
+        && (!('quizAdInterval' in data) || (data.quizAdInterval is int && data.quizAdInterval in [1, 2, 3]))
         && (!('quizAdCount' in data) || (data.quizAdCount is int && data.quizAdCount >= 0 && data.quizAdCount <= 20))
         && isValidId(data.updatedBy)
         && data.updatedAt is timestamp;
@@ -1398,7 +1399,7 @@ service cloud.firestore {
               'socialBarEnabled', 'socialBarCode',
               'popunderEnabled', 'popunderCode',
               'visibleBoxes',
-              'taskAdInterval', 'taskAdSlot', 'quizAdCount',
+              'taskAdInterval', 'taskAdSlot', 'quizAdInterval', 'quizAdCount',
               'updatedBy', 'updatedAt'
             ]))
           ||

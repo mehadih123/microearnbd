@@ -193,6 +193,18 @@ export default function App() {
   });
   const taskSubmissionCountRef = useRef<number>(taskSubmissionCount);
 
+  const QUIZ_SUBMISSION_COUNT_KEY = 'microearn_quiz_submission_count';
+  const [quizSubmissionCount, setQuizSubmissionCount] = useState<number>(() => {
+    try {
+      const saved = sessionStorage.getItem('microearn_quiz_submission_count');
+      const parsed = saved ? parseInt(saved, 10) : 0;
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const quizSubmissionCountRef = useRef<number>(quizSubmissionCount);
+
   // Admin Session Token
   const [adminDeviceToken, setAdminDeviceToken] = useState<string | null>(null);
   const isAuthorizedAdminEmail = Boolean(
@@ -261,6 +273,18 @@ export default function App() {
     }, 4000);
   }, []);
 
+  const maybeOpenFirstLoginRules = useCallback((uid: string) => {
+    if (!uid) return;
+    const key = `microearn_rules_seen_v1_${uid}`;
+    try {
+      if (localStorage.getItem(key) === '1') return;
+      localStorage.setItem(key, '1');
+      setRulesModalOpen(true);
+    } catch {
+      // If localStorage is blocked, avoid repeatedly forcing the modal
+    }
+  }, []);
+
   const handleTaskSubmitted = useCallback(() => {
     const nextCount = taskSubmissionCountRef.current + 1;
     taskSubmissionCountRef.current = nextCount;
@@ -281,9 +305,20 @@ export default function App() {
   }, [adsConfig]);
 
   const handleQuizSubmitted = useCallback(() => {
+    const nextCount = quizSubmissionCountRef.current + 1;
+    quizSubmissionCountRef.current = nextCount;
+    setQuizSubmissionCount(nextCount);
+    try {
+      sessionStorage.setItem(QUIZ_SUBMISSION_COUNT_KEY, String(nextCount));
+    } catch {
+      // Ignore sessionStorage restriction errors
+    }
+
+    const interval =
+      adsConfig.quizAdInterval === 2 ? 2 : adsConfig.quizAdInterval === 3 ? 3 : 1;
     const quizCount = Math.max(0, Math.min(20, Math.floor(adsConfig.quizAdCount ?? 1)));
     const adUnit = resolveTaskSubmissionAdUnit(adsConfig);
-    if (quizCount > 0 && adUnit) {
+    if (quizCount > 0 && nextCount >= interval && nextCount % interval === 0 && adUnit) {
       setTaskAdModalSource('quiz');
       setTaskAdModalTotalCount(quizCount);
       setTaskAdModalOpen(true);
@@ -451,11 +486,22 @@ export default function App() {
       }
 
       setCurrentUser(profile);
-      setBalance(profile.balance);
-      setPendingEscrowBalance(profile.pendingEscrowBalance);
-      setCoins(profile.coins);
+      if (typeof profile.balance === 'number' && Number.isFinite(profile.balance) && profile.balance >= 0) {
+        setBalance(profile.balance);
+      }
+      if (
+        typeof profile.pendingEscrowBalance === 'number' &&
+        Number.isFinite(profile.pendingEscrowBalance) &&
+        profile.pendingEscrowBalance >= 0
+      ) {
+        setPendingEscrowBalance(profile.pendingEscrowBalance);
+      }
+      if (typeof profile.coins === 'number' && Number.isFinite(profile.coins) && profile.coins >= 0) {
+        setCoins(Math.floor(profile.coins));
+      }
       setActiveReferralCode('');
       setAuthModalOpen(false);
+      maybeOpenFirstLoginRules(profile.id);
 
       if (options?.showWelcomeToast && lastAuthToastUidRef.current !== profile.id) {
         lastAuthToastUidRef.current = profile.id;
@@ -630,18 +676,36 @@ export default function App() {
           return;
         }
 
-        setBalance(Number(data.balance || 0));
-        setPendingEscrowBalance(Number(data.pendingEscrowBalance || 0));
-        setCoins(Number(data.coins || 0));
+        const safeBal =
+          typeof data.balance === 'number' && Number.isFinite(data.balance) && data.balance >= 0
+            ? data.balance
+            : null;
+        const safeEscrow =
+          typeof data.pendingEscrowBalance === 'number' &&
+          Number.isFinite(data.pendingEscrowBalance) &&
+          data.pendingEscrowBalance >= 0
+            ? data.pendingEscrowBalance
+            : null;
+        const safeCoins =
+          typeof data.coins === 'number' && Number.isFinite(data.coins) && data.coins >= 0
+            ? Math.floor(data.coins)
+            : null;
+
+        if (safeBal !== null) setBalance(safeBal);
+        if (safeEscrow !== null) setPendingEscrowBalance(safeEscrow);
+        if (safeCoins !== null) setCoins(safeCoins);
         setCurrentUser(prev =>
           prev
             ? {
                 ...prev,
                 name: (data.name as string) || prev.name,
-                balance: Number(data.balance || 0),
-                pendingEscrowBalance: Number(data.pendingEscrowBalance || 0),
-                coins: Number(data.coins || 0),
-                availableSpins: Math.max(0, Math.floor(Number(data.availableSpins || 0))),
+                balance: safeBal !== null ? safeBal : prev.balance,
+                pendingEscrowBalance: safeEscrow !== null ? safeEscrow : prev.pendingEscrowBalance,
+                coins: safeCoins !== null ? safeCoins : prev.coins,
+                availableSpins:
+                  typeof data.availableSpins === 'number' && Number.isFinite(data.availableSpins)
+                    ? Math.max(0, Math.floor(data.availableSpins))
+                    : prev.availableSpins,
                 spinState: data.spinState === 'pending' ? 'pending' : 'idle',
                 pendingSpinAtMs:
                   typeof data.pendingSpinAt?.toMillis === 'function'
@@ -871,7 +935,12 @@ export default function App() {
         ),
         onSnapshot(
           query(collection(db, 'proofs'), where('workerId', '==', uid)),
-          snap => setProofs(snap.docs.map(d => d.data() as TaskProofSubmission)),
+          snap =>
+            setProofs(
+              snap.docs
+                .filter(d => d.data().workerId === uid)
+                .map(d => d.data() as TaskProofSubmission)
+            ),
           err => reportSnapshotError(err, OperationType.LIST, 'proofs')
         ),
         onSnapshot(
@@ -1026,12 +1095,23 @@ export default function App() {
     openedWithReferralRef.current = false;
     lastAuthToastUidRef.current = user.id;
     setCurrentUser(user);
-    setBalance(user.balance);
-    setPendingEscrowBalance(user.pendingEscrowBalance);
-    setCoins(user.coins);
+    if (typeof user.balance === 'number' && Number.isFinite(user.balance) && user.balance >= 0) {
+      setBalance(user.balance);
+    }
+    if (
+      typeof user.pendingEscrowBalance === 'number' &&
+      Number.isFinite(user.pendingEscrowBalance) &&
+      user.pendingEscrowBalance >= 0
+    ) {
+      setPendingEscrowBalance(user.pendingEscrowBalance);
+    }
+    if (typeof user.coins === 'number' && Number.isFinite(user.coins) && user.coins >= 0) {
+      setCoins(Math.floor(user.coins));
+    }
     setGuestCoins(0);
     setActiveReferralCode('');
     setAuthModalOpen(false);
+    maybeOpenFirstLoginRules(user.id);
     showToast(
       isNewSignup
         ? language === 'bn'
@@ -1731,7 +1811,14 @@ export default function App() {
         onOpenMathTask={() => setMathModalOpen(true)}
         onOpenQuizJob={() => setQuizModalOpen(true)}
         onOpenCaptcha={() => setCaptchaModalOpen(true)}
-        onOpenWallet={() => setWalletModalOpen(true)}
+        onOpenWallet={() => {
+          if (!currentUser) {
+            setAuthModalMode('login');
+            setAuthModalOpen(true);
+          } else {
+            setWalletModalOpen(true);
+          }
+        }}
         onOpenAuth={() => {
           setAuthModalMode('login');
           setAuthModalOpen(true);
@@ -1806,6 +1893,7 @@ export default function App() {
         {activeTab === 'microjobs' && (
           <div className="pt-0 pb-4">
             <MicroJobsSection
+              key={currentUser?.id || 'guest'}
               jobs={jobs}
               onCompleteJob={handleCompleteJob}
               onOpenCreateJob={() => setCreateJobModalOpen(true)}
@@ -1859,7 +1947,14 @@ export default function App() {
 
       {/* Footer */}
       <Footer
-        onOpenWallet={() => setWalletModalOpen(true)}
+        onOpenWallet={() => {
+          if (!currentUser) {
+            setAuthModalMode('login');
+            setAuthModalOpen(true);
+          } else {
+            setWalletModalOpen(true);
+          }
+        }}
         onOpenRules={() => setRulesModalOpen(true)}
         onOpenSupport={() => setOfficialChannelOpen(true)}
         onOpenSecretAdmin={() => {
@@ -1873,6 +1968,7 @@ export default function App() {
         onOpenCaptcha={() => setCaptchaModalOpen(true)}
         onSelectTab={handleSelectTab}
         language={language}
+        isAuthenticated={Boolean(currentUser)}
       />
 
       {/* SIDE DRAWER MENU */}
@@ -1890,13 +1986,27 @@ export default function App() {
           onOpenQuizJob={() => setQuizModalOpen(true)}
           onOpenCaptcha={() => setCaptchaModalOpen(true)}
           onConvertCoins={handleConvertCoins}
-          onOpenWallet={() => setWalletModalOpen(true)}
+          onOpenWallet={() => {
+            if (!currentUser) {
+              setAuthModalMode('login');
+              setAuthModalOpen(true);
+            } else {
+              setWalletModalOpen(true);
+            }
+          }}
           onOpenProfile={() => setProfileModalOpen(true)}
           onOpenAuth={() => {
             setAuthModalMode('login');
             setAuthModalOpen(true);
           }}
-          onOpenCreateJob={() => setCreateJobModalOpen(true)}
+          onOpenCreateJob={() => {
+            if (!currentUser) {
+              setAuthModalMode('login');
+              setAuthModalOpen(true);
+            } else {
+              setCreateJobModalOpen(true);
+            }
+          }}
           onOpenRules={() => setRulesModalOpen(true)}
           onOpenPolicyPage={page => setPolicyModalPage(page)}
           onOpenSpinWin={() => setSpinModalOpen(true)}
@@ -1978,14 +2088,14 @@ export default function App() {
           language={language}
           totalAdsToShow={
             taskAdModalSource === 'quiz'
-              ? Math.max(1, Math.min(20, Math.floor(adsConfig.quizAdCount ?? 1)))
+              ? Math.max(0, Math.min(20, Math.floor(taskAdModalTotalCount)))
               : taskAdModalTotalCount
           }
         />
       )}
 
-      {/* USER-GENERATED JOB POSTING MODAL */}
-      {createJobModalOpen && (
+      {/* USER-GENERATED JOB POSTING MODAL (Authenticated only — hides official bKash number pre-login) */}
+      {createJobModalOpen && currentUser && (
         <CreateJobModal
           isOpen={createJobModalOpen}
           onClose={() => {
@@ -2073,7 +2183,6 @@ export default function App() {
           isOpen={rulesModalOpen}
           onClose={() => {
             setRulesModalOpen(false);
-            setActiveTab('home');
           }}
           language={language}
         />
@@ -2109,8 +2218,8 @@ export default function App() {
         />
       )}
 
-      {/* SECURE CASHOUT / WITHDRAWAL MODAL */}
-      {walletModalOpen && (
+      {/* SECURE CASHOUT / WITHDRAWAL MODAL (Authenticated only — hides official bKash number pre-login) */}
+      {walletModalOpen && currentUser && (
         <WalletModal
           balance={balance}
           currentUser={currentUser}
@@ -2201,6 +2310,7 @@ export default function App() {
         pendingEscrowBalance={pendingEscrowBalance}
         activeJobsCount={jobs.length}
         publishedProductsCount={products.length}
+        adsConfig={adsConfig}
         isOpenExternal={supportChatOpen}
         onOpenChange={setSupportChatOpen}
       />
@@ -2210,9 +2320,6 @@ export default function App() {
           <BottomNavBar
             activeTab={activeTab}
             onSelectTab={handleSelectTab}
-            onOpenMathTask={() => setMathModalOpen(true)}
-            onOpenQuizJob={() => setQuizModalOpen(true)}
-            onOpenCaptcha={() => setCaptchaModalOpen(true)}
             onOpenWallet={() => setWalletModalOpen(true)}
             onOpenProfile={() => setProfileModalOpen(true)}
             language={language}

@@ -33,25 +33,24 @@ function shuffleWithCorrect<T>(items: T[], correctItem: T): { options: T[]; corr
 }
 
 /**
- * 50,000+ SIMPLE ADDITION (+) GENERATOR (250 x 250 = 62,500 unique addition problems)
- * Strictly NO subtraction, multiplication, or division.
+ * Easy addition (+) problem generator (small numbers 1..15 for fast mental math).
+ * Strictly addition only.
  */
 export function generateAdditionProblem(excludeId?: number): GeneratedMathProblem {
   let a = 1;
   let b = 1;
   let id = 1;
 
-  for (let tries = 0; tries < 5; tries++) {
-    const useCompactRange = Math.random() < 0.65;
-    a = useCompactRange ? Math.floor(Math.random() * 40) + 1 : Math.floor(Math.random() * 250) + 1;
-    b = useCompactRange ? Math.floor(Math.random() * 40) + 1 : Math.floor(Math.random() * 250) + 1;
-    id = (a - 1) * 250 + b;
+  for (let tries = 0; tries < 8; tries++) {
+    a = Math.floor(Math.random() * 15) + 1;
+    b = Math.floor(Math.random() * 15) + 1;
+    id = (a - 1) * 15 + b;
     if (id !== excludeId) break;
   }
 
   const answer = a + b;
   const decoys = new Set<number>();
-  const offsets = [-3, -2, -1, 1, 2, 3, 4, 5, 10, -10];
+  const offsets = [2, 3, -2, 4, -3, 5, 1, -1];
   let idx = 0;
   while (decoys.size < 3) {
     const delta = offsets[(Math.floor(Math.random() * offsets.length) + idx++) % offsets.length];
@@ -66,15 +65,14 @@ export function generateAdditionProblem(excludeId?: number): GeneratedMathProble
 }
 
 const CAPTCHA_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const GLYPH_COLORS = ['#10b981', '#06b6d4', '#f59e0b', '#ec4899', '#8b5cf6', '#14b8a6'];
+const GLYPH_COLORS = ['#34d399', '#38bdf8', '#fbbf24', '#f472b6'];
 
 /**
- * 50,000+ SIMPLE TEXT/NUMBER CAPTCHA GENERATOR (32^5 = 33,554,432 combinations)
- * Structured cleanly with 4 button options + visual SVG glyph styling.
+ * Easy 4-character matching captcha generator with clear decoys and gentle tilt.
  */
 export function generateCaptchaChallenge(): GeneratedCaptchaChallenge {
-  const id = Math.floor(Math.random() * 50000) + 10001;
-  const length = 5;
+  const id = Math.floor(Math.random() * 9000) + 1000;
+  const length = 4;
   let code = '';
   for (let i = 0; i < length; i++) {
     code += CAPTCHA_CHARS[Math.floor(Math.random() * CAPTCHA_CHARS.length)];
@@ -83,20 +81,11 @@ export function generateCaptchaChallenge(): GeneratedCaptchaChallenge {
   const decoys = new Set<string>();
   while (decoys.size < 3) {
     const chars = code.split('');
-    const mutType = decoys.size % 3;
-    if (mutType === 0) {
-      const pos = Math.floor(Math.random() * length);
-      const replacement = CAPTCHA_CHARS[Math.floor(Math.random() * CAPTCHA_CHARS.length)];
-      chars[pos] = replacement;
-    } else if (mutType === 1 && length >= 2) {
-      const pos = Math.floor(Math.random() * (length - 1));
-      [chars[pos], chars[pos + 1]] = [chars[pos + 1], chars[pos]];
-    } else {
-      const p1 = Math.floor(Math.random() * length);
-      const p2 = (p1 + 2) % length;
-      chars[p1] = CAPTCHA_CHARS[Math.floor(Math.random() * CAPTCHA_CHARS.length)];
-      chars[p2] = CAPTCHA_CHARS[Math.floor(Math.random() * CAPTCHA_CHARS.length)];
-    }
+    // Change 2 distinct positions so wrong choices are clearly distinguishable at a glance
+    const p1 = Math.floor(Math.random() * length);
+    const p2 = (p1 + 1 + Math.floor(Math.random() * (length - 1))) % length;
+    chars[p1] = CAPTCHA_CHARS[Math.floor(Math.random() * CAPTCHA_CHARS.length)];
+    chars[p2] = CAPTCHA_CHARS[Math.floor(Math.random() * CAPTCHA_CHARS.length)];
     const candidate = chars.join('');
     if (candidate !== code) {
       decoys.add(candidate);
@@ -107,8 +96,8 @@ export function generateCaptchaChallenge(): GeneratedCaptchaChallenge {
 
   const glyphs = code.split('').map((char, idx) => ({
     char,
-    rotate: Math.floor(Math.random() * 26) - 13,
-    dy: Math.floor(Math.random() * 8) - 4,
+    rotate: Math.floor(Math.random() * 11) - 5,
+    dy: Math.floor(Math.random() * 5) - 2,
     color: GLYPH_COLORS[idx % GLYPH_COLORS.length]
   }));
 

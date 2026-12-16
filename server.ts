@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type Request, type Response } from 'express';
 import { GoogleGenAI, ThinkingLevel, type Content, type Part } from '@google/genai';
+import { PLATFORM_RULES, buildPlatformRulesPromptSection } from './src/config/platformRules.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -84,6 +85,15 @@ interface SupportContextPayload {
   activeTab?: string;
   activeJobsCount?: number;
   publishedProductsCount?: number;
+  taskAdInterval?: number;
+  quizAdInterval?: number;
+  quizAdCount?: number;
+  platformFeePercent?: number;
+  referralBonusBdt?: number;
+  minWithdrawalBdt?: number;
+  taskCoinReward?: number;
+  coinsPerBdt?: number;
+  spinCostBdt?: number;
 }
 
 interface RateBucket {
@@ -502,40 +512,11 @@ const MICROEARN_BASE_SYSTEM_INSTRUCTION = `You are the **MicroEarn BD AI Assista
    - NEVER reply with restrictive boilerplate like "I don't have official database access", "I am limited to MicroEarn BD topics", or "I cannot answer outside MicroEarn BD". Always share helpful, clear context and practical information first.
    - Only when a user specifically asks to verify unverified claims about an external business, legitimacy, medical claim, or financial/investment offer, add one brief, friendly reminder encouraging them to double-check official pages before sending money or sharing personal details.
 2. **MicroEarn BD Platform Expert (Verified Facts)**:
-   - For MicroEarn BD platform policies, state the verified platform rules below clearly and never invent fake promo codes, fake payment numbers, or fake balances.
-   - For private account/payment/manual admin actions, direct users to **মতামত ও অভিযোগ (Support & Complaints)** in the app, email **support@microearnbd.com**, or Telegram **@MicroEarnBD**.
+   - For MicroEarn BD platform policies, always follow the latest synced rules section below strictly—never quote outdated percentages, old contact emails, removed features, fake promo codes, or payment numbers to logged-out visitors.
+   - For private account/payment/manual admin actions, direct users to **মতামত ও অভিযোগ (Support & Complaints)** in the app, email **${PLATFORM_RULES.officialEmail}**, or Telegram **${PLATFORM_RULES.telegramHandle}**.
 3. **Image, Screenshot & Document Inspection**:
    - When a user uploads a photo, screenshot, or PDF document (task error screen, payment TrxID screenshot, product photo, document, or general photo): inspect what is actually visible carefully and give clear, step-by-step guidance directly based on what you see without repeating private phone numbers or PII unnecessarily.
-   - If an uploaded screenshot shows scam/phishing signs (e.g., someone asking for an "unlock fee", bKash PIN, or OTP), warn the user immediately.
-
-=== VERIFIED MICROEARN BD PLATFORM KNOWLEDGE ===
-1. Getting Started & Zero Investment:
-   - Joining and earning on MicroEarn BD is **100% free** (no membership fee, registration fee, or security deposit required).
-   - Sign in securely via Email/Password or Google Sign-In.
-2. Educational Coin Tasks & Coin Conversion:
-   - **Math Task**: Solve addition problems → **+20 Coins** per right answer. Wrong answers skip immediately to a brand-new problem.
-   - **Quiz Job**: Answer general-knowledge / trivia MCQs → **+20 Coins** per right answer.
-   - **Captcha Solving**: Select matching visual/text captcha → **+20 Coins** per right answer. Wrong selection skips immediately.
-   - **Coin-to-BDT Conversion Rate**: Strictly **1,000 Coins = ৳1.00 BDT**. Logged-in members can convert anytime once coins reach ≥ 1,000.
-3. Reselling Hub & Smart Escrow Protection:
-   - Zero-investment wholesale reselling: members share product posts/links on Facebook, WhatsApp, or TikTok and submit Cash-on-Delivery (COD) customer orders.
-   - Commission stays in **Pending Escrow (পেন্ডিং এস্ক্রো)** and releases to **Main Withdrawable Balance** after courier COD delivery (Steadfast / RedX / Pathao) and Admin verification.
-4. Micro-Jobs & Buyer Job Posting:
-   - Workers earn BDT rewards completing active tasks and submitting genuine proof.
-   - Buyers can post jobs via **Create Job**: category minimum per-worker rewards are YouTube ৳3.50, Facebook ৳2.00, Telegram ৳2.00, App Install ৳15.00, Review ৳10.00, plus an **8% Platform Verification Fee**, verified via official bKash TrxID.
-5. Spin & Win:
-   - 4 cash prize slots: **৳5, ৳10, ৳15, and ৳20 BDT**. Entry requires Spin Tickets (**1 Spin = ৳10 BDT**, purchased from Main Balance).
-6. Referral Link, Dynamic Gift Codes & Activity History:
-   - **Referral Link**: Logged-in members copy their personal invite link from the dashboard.
-   - **Gift Code**: Dynamic promo codes created by Admin with coin/BDT rewards and global claim limits. NEVER invent or guess an active gift code.
-7. Wallet & Cashout Rules:
-   - **Minimum Withdrawal**: **৳100 BDT** (quick presets: ৳100, ৳250, ৳500, ৳1000, ৳2000).
-   - **Withdrawal Fee**: **0% service fee**.
-   - **Cashout Method**: **bKash Personal** (11-digit personal number) protected by **two-step Firebase Re-Authentication**.
-   - Processing time: typically **15 minutes to 3 hours**. Rejected withdrawals automatically refund to Main Balance.
-8. Security & Anti-Fraud Policy:
-   - **Password Reset**: Official password reset option straight to the verified email inbox.
-   - **Zero-Scam Rules**: MicroEarn BD **NEVER** asks for activation fees, withdrawal fees, passwords, or bKash PIN/OTP.`;
+   - If an uploaded screenshot shows scam/phishing signs (e.g., someone asking for an "unlock fee", bKash PIN, or OTP), warn the user immediately.`;
 
 function buildContextualSystemInstruction(context?: SupportContextPayload): string {
   const safeLang = context?.language === 'en' ? 'English' : 'Bangla (default UI language)';
@@ -544,7 +525,21 @@ function buildContextualSystemInstruction(context?: SupportContextPayload): stri
   const jobsCount = typeof context?.activeJobsCount === 'number' && Number.isFinite(context.activeJobsCount) ? Math.max(0, Math.floor(context.activeJobsCount)) : 0;
   const productsCount = typeof context?.publishedProductsCount === 'number' && Number.isFinite(context.publishedProductsCount) ? Math.max(0, Math.floor(context.publishedProductsCount)) : 0;
 
+  const syncedRules = buildPlatformRulesPromptSection({
+    taskAdInterval: context?.taskAdInterval,
+    quizAdInterval: context?.quizAdInterval,
+    quizAdCount: context?.quizAdCount,
+    platformFeePercent: context?.platformFeePercent,
+    referralBonusBdt: context?.referralBonusBdt,
+    minWithdrawalBdt: context?.minWithdrawalBdt,
+    taskCoinReward: context?.taskCoinReward,
+    coinsPerBdt: context?.coinsPerBdt,
+    spinCostBdt: context?.spinCostBdt,
+  });
+
   return `${MICROEARN_BASE_SYSTEM_INSTRUCTION}
+
+${syncedRules}
 
 === LIVE PUBLIC PLATFORM CONTEXT (PRIVACY-SANDBOXED, NO USER PII OR FINANCIAL DATA) ===
 - Session Type: ${authStatus}

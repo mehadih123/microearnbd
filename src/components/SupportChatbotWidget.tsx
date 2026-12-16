@@ -14,9 +14,10 @@ import {
   Volume2,
   VolumeX
 } from 'lucide-react';
-import { AppTab, Language, UserAccount } from '../types';
+import { AdsConfig, AppTab, Language, UserAccount } from '../types';
 import { playSound } from '../utils/audio';
 import { auth } from '../firebase';
+import { PLATFORM_RULES } from '../config/platformRules';
 
 interface ChatAttachment {
   id: string;
@@ -45,6 +46,7 @@ interface SupportChatbotWidgetProps {
   pendingEscrowBalance: number;
   activeJobsCount: number;
   publishedProductsCount: number;
+  adsConfig?: AdsConfig;
   isOpenExternal?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
@@ -385,6 +387,7 @@ const SupportChatbotWidgetInner: React.FC<SupportChatbotWidgetProps> = ({
   pendingEscrowBalance,
   activeJobsCount,
   publishedProductsCount,
+  adsConfig,
   isOpenExternal,
   onOpenChange
 }) => {
@@ -956,7 +959,20 @@ const SupportChatbotWidgetInner: React.FC<SupportChatbotWidgetProps> = ({
         language,
         activeTab,
         activeJobsCount,
-        publishedProductsCount
+        publishedProductsCount,
+        taskAdInterval: adsConfig?.taskAdInterval === 3 ? 3 : PLATFORM_RULES.defaultTaskAdInterval,
+        quizAdInterval:
+          adsConfig?.quizAdInterval === 2 ? 2 : adsConfig?.quizAdInterval === 3 ? 3 : 1,
+        quizAdCount:
+          typeof adsConfig?.quizAdCount === 'number'
+            ? Math.max(0, Math.min(20, Math.floor(adsConfig.quizAdCount)))
+            : PLATFORM_RULES.defaultQuizAdCount,
+        platformFeePercent: PLATFORM_RULES.microJobVerificationFeePercent,
+        referralBonusBdt: PLATFORM_RULES.referralBonusBdt,
+        minWithdrawalBdt: PLATFORM_RULES.minWithdrawalBdt,
+        taskCoinReward: PLATFORM_RULES.coinTaskReward,
+        coinsPerBdt: PLATFORM_RULES.coinsPerBdt,
+        spinCostBdt: PLATFORM_RULES.spinTicketCostBdt
       };
 
       const idToken = auth.currentUser
@@ -1183,7 +1199,7 @@ const SupportChatbotWidgetInner: React.FC<SupportChatbotWidgetProps> = ({
     <>
       {/* Floating Gemini-Style Assistant Launcher (Aligned inside centered 460px mobile frame) */}
       {!isOpen && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[4.85rem] z-40 flex justify-center px-3">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[5.65rem] z-40 flex justify-center px-3">
           <div className="w-full max-w-[460px] flex justify-end">
             <button
               type="button"

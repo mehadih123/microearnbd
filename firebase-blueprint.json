@@ -1241,9 +1241,14 @@
           "maxLength": 32,
           "description": "Selected banner unit to show inside the task submission ad modal (default banner300x250)."
         },
+        "quizAdInterval": {
+          "type": "integer",
+          "enum": [1, 2, 3],
+          "description": "Show quiz ad(s) every 1, 2, or 3 quiz plays (default 1)."
+        },
         "quizAdCount": {
           "type": "integer",
-          "description": "Number of ads to show after every 1 quiz play (0 to 20, default 1)."
+          "description": "Number of ads to show when the quiz ad interval triggers (0 to 20, default 1)."
         },
         "updatedBy": {
           "type": "string",

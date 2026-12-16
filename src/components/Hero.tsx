@@ -471,7 +471,7 @@ export const Hero: React.FC<HeroProps> = ({
 
           <div className="grid grid-cols-2 gap-3 items-stretch">
             
-            {/* 1. Math Task (50,000+ Addition) */}
+            {/* 1. Math Task */}
             <div
               onClick={() => { playSound('click'); onOpenMathTask(); }}
               className="glass-card p-4 sm:p-5 rounded-2xl border border-slate-200/90 dark:border-slate-800 hover:border-teal-500 hover:shadow-lg transition-all duration-200 cursor-pointer group flex flex-col justify-between"
@@ -483,9 +483,6 @@ export const Hero: React.FC<HeroProps> = ({
                 <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white leading-snug">
                   {isBn ? 'ম্যাথ টাস্ক' : 'Math Task'}
                 </h3>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                  {isBn ? '৫০,০০০+ সহজ যোগ (+) অংকে +২০ কয়েন' : '50,000+ addition (+) problems (+20 Coins)'}
-                </p>
               </div>
               <div className="mt-3.5 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs sm:text-sm font-bold text-teal-600 dark:text-teal-400">
                 <span>{isBn ? 'অংক করুন' : 'Start Math'}</span>
@@ -505,9 +502,6 @@ export const Hero: React.FC<HeroProps> = ({
                 <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white leading-snug">
                   {isBn ? 'কুইজ জব' : 'Quiz Job'}
                 </h3>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                  {isBn ? 'লাইভ ডায়নামিক কুইজ প্রশ্নে +২০ কয়েন' : 'Dynamic API quiz questions (+20 Coins)'}
-                </p>
               </div>
               <div className="mt-3.5 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs sm:text-sm font-bold text-amber-600 dark:text-amber-400">
                 <span>{isBn ? 'কুইজ খেলুন' : 'Play Quiz'}</span>
@@ -527,9 +521,6 @@ export const Hero: React.FC<HeroProps> = ({
                 <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white leading-snug">
                   {isBn ? 'ক্যাপচা সলভিং' : 'Captcha Solving'}
                 </h3>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                  {isBn ? '৫০,০০০+ বাটন ক্যাপচায় +২০ কয়েন' : '50,000+ button captchas (+20 Coins)'}
-                </p>
               </div>
               <div className="mt-3.5 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs sm:text-sm font-bold text-indigo-600 dark:text-indigo-400">
                 <span>{isBn ? 'ক্যাপচা করুন' : 'Solve'}</span>
@@ -660,86 +651,49 @@ export const Hero: React.FC<HeroProps> = ({
 
           </div>
 
-          {/* DEDICATED BUTTONS: GIFT CODE & TASK HISTORY (PLACED RIGHT ABOVE COMPLAINTS) */}
-          <div className="pt-2 grid grid-cols-1 gap-3">
-            {/* Button A: Gift Code */}
+          {/* COMPACT STANDARD-SIZED BUTTONS: GIFT CODE, HISTORY & FEEDBACK */}
+          <div className="pt-1 space-y-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              {/* Button A: Gift Code */}
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('click');
+                  setShowGiftModal(true);
+                }}
+                className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-950/60 border border-amber-300/80 dark:border-amber-700/60 text-amber-800 dark:text-amber-200 font-bold text-xs sm:text-sm transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm active:scale-[0.99]"
+              >
+                <Gift className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span className="truncate">{isBn ? 'গিফট কোড' : 'Gift Code'}</span>
+              </button>
+
+              {/* Button B: History */}
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('click');
+                  setShowHistoryModal(true);
+                }}
+                className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/60 border border-emerald-300/80 dark:border-emerald-700/60 text-emerald-800 dark:text-emerald-200 font-bold text-xs sm:text-sm transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm active:scale-[0.99]"
+              >
+                <History className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span className="truncate">{isBn ? 'হিস্ট্রি' : 'History'}</span>
+              </button>
+            </div>
+
+            {/* Button C: Complaints & Feedback */}
             <button
               type="button"
               onClick={() => {
                 playSound('click');
-                setShowGiftModal(true);
+                onSelectTab('support');
               }}
-              className="w-full min-w-0 min-h-[76px] p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-amber-500/15 border-2 border-amber-400/60 hover:border-amber-500 text-left transition-all cursor-pointer group flex flex-col min-[420px]:flex-row items-start min-[420px]:items-center justify-between gap-3 shadow-sm hover:shadow-md"
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-950/60 border border-blue-300/80 dark:border-blue-700/60 text-blue-800 dark:text-blue-200 font-bold text-xs sm:text-sm transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm active:scale-[0.99]"
             >
-              <div className="flex items-center gap-3.5 min-w-0 w-full">
-                <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-500 text-white flex items-center justify-center font-black shadow-md shadow-amber-500/20 group-hover:scale-105 transition-transform shrink-0">
-                  <Gift className="w-5 h-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white group-hover:text-amber-500 transition-colors break-words">
-                    {isBn ? 'গিফট কোড (Gift Code)' : 'Gift Code Rewards'}
-                  </div>
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-0.5 break-words">
-                    {isBn ? 'প্রমোশনাল গিফট কোড দিয়ে বোনাস কয়েন ও ক্যাশ নিন' : 'Enter promo codes to claim free bonus rewards'}
-                  </p>
-                </div>
-              </div>
-              <span className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs sm:text-sm transition-colors shrink-0 shadow-sm whitespace-nowrap self-end min-[420px]:self-auto">
-                {isBn ? 'কোড দিন →' : 'Enter Code →'}
-              </span>
+              <MessageSquare className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+              <span className="truncate">{isBn ? 'মতামত ও অভিযোগ' : 'Feedback & Complaints'}</span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
             </button>
-
-            {/* Button B: History */}
-            <button
-              type="button"
-              onClick={() => {
-                playSound('click');
-                setShowHistoryModal(true);
-              }}
-              className="w-full min-w-0 min-h-[76px] p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-cyan-500/15 border-2 border-emerald-400/60 hover:border-emerald-500 text-left transition-all cursor-pointer group flex flex-col min-[420px]:flex-row items-start min-[420px]:items-center justify-between gap-3 shadow-sm hover:shadow-md"
-            >
-              <div className="flex items-center gap-3.5 min-w-0 w-full">
-                <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-500 text-white flex items-center justify-center font-black shadow-md shadow-emerald-600/20 group-hover:scale-105 transition-transform shrink-0">
-                  <History className="w-5 h-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white group-hover:text-emerald-500 transition-colors break-words">
-                    {isBn ? 'হিস্ট্রি (History & Earnings)' : 'Earnings History'}
-                  </div>
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-0.5 break-words">
-                    {isBn ? 'কোন কাজ থেকে কত আয় করেছেন তার হিসেব দেখুন' : 'Detailed log of completed tasks and earnings'}
-                  </p>
-                </div>
-              </div>
-              <span className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm transition-colors shrink-0 shadow-sm whitespace-nowrap self-end min-[420px]:self-auto">
-                {isBn ? 'হিসেব দেখুন →' : 'View History →'}
-              </span>
-            </button>
-          </div>
-
-          {/* COMPLAINTS & SUGGESTIONS BOX (PLACED AT THE VERY BOTTOM) */}
-          <div
-            onClick={() => { playSound('click'); onSelectTab('support'); }}
-            className="w-full min-w-0 p-4 rounded-2xl bg-gradient-to-r from-blue-500/10 via-indigo-500/5 to-cyan-500/10 border-2 border-blue-400/40 dark:border-blue-700/50 hover:border-blue-500 hover:shadow-lg transition-all duration-200 cursor-pointer group flex flex-col justify-between gap-3"
-          >
-            <div className="flex items-center gap-3.5 min-w-0 flex-1">
-              <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-cyan-600 text-white flex items-center justify-center shadow-md shadow-blue-500/25 group-hover:scale-105 transition-transform shrink-0">
-                <MessageSquare className="w-5 h-5" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h3 className="font-extrabold text-sm text-slate-900 dark:text-white group-hover:text-blue-500 transition-colors break-words">
-                  {isBn ? 'মতামত ও অভিযোগ · ২৪/৭ সাপোর্ট' : 'Support & Feedback · 24/7 Support'}
-                </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 break-words">
-                  {isBn ? 'উইথড্রয়াল সমস্যা, টাস্ক রিপোর্ট বা যেকোনো পরামর্শ সরাসরি এডমিনকে জানান' : 'Report issues, submit suggestions or request support directly to Admin'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-1.5 text-xs font-bold text-blue-600 dark:text-blue-400 shrink-0">
-              <span>{isBn ? 'অভিযোগ বা মতামত জানান' : 'Open Support Box'}</span>
-              <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform shrink-0" />
-            </div>
           </div>
 
           {/* POLICY-SAFE SPONSORED PARTNER SMART LINK (Renders ONLY when adsEnabled & smartLinkEnabled & URL valid) */}

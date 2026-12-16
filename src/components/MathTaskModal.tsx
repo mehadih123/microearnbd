@@ -124,9 +124,6 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
                   +২০ কয়েন
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {isBn ? '৫০,০০০+ সহজ যোগ (+) অংক' : '50,000+ Simple Addition (+) Problems Only'}
-              </p>
             </div>
           </div>
 
@@ -211,7 +208,7 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
           <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-center space-y-4">
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
               <span className="font-bold text-teal-600 dark:text-teal-400">
-                {isBn ? `যোগ অংক #${problem.id}` : `Addition #${problem.id}`}
+                {isBn ? 'সহজ যোগ অংক' : 'Easy Addition'}
               </span>
               <span>
                 {isBn ? `সঠিক সমাধান: ${solvedInSession}টি` : `Solved: ${solvedInSession}`}
@@ -292,8 +289,8 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
 
           <p className="text-[11px] text-center text-slate-400 dark:text-slate-500">
             {isBn
-              ? 'বিজ্ঞাপনমুক্ত টাস্ক জোন • শুধুমাত্র সঠিক উত্তরের জন্যই কয়েন প্রদান করা হয়'
-              : 'Ad-free task zone • Coins are awarded strictly for accurate answers'}
+              ? 'শুধুমাত্র সঠিক উত্তরের জন্যই কয়েন প্রদান করা হয়'
+              : 'Coins are awarded for accurate answers'}
           </p>
 
         </div>

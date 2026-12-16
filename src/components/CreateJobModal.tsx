@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { MicroJob, Language } from '../types';
 import { playSound } from '../utils/audio';
+import { PLATFORM_RULES } from '../config/platformRules';
 
 interface CreateJobModalProps {
   isOpen: boolean;
@@ -30,7 +31,7 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
 }) => {
   const isBn = language === 'bn';
 
-  const MIN_WORKER_REWARD = 2;
+  const MIN_WORKER_REWARD = PLATFORM_RULES.microJobMinWorkerRewardBdt;
 
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('');
@@ -62,10 +63,15 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
   const rewardPerWorker = rewardPerWorkerInput.trim() !== '' && Number.isFinite(parsedReward) && parsedReward > 0 ? parsedReward : 0;
   const workerCount = workerCountInput.trim() !== '' && Number.isFinite(parsedWorkers) && parsedWorkers > 0 ? Math.floor(parsedWorkers) : 0;
 
-  // Calculations: Strictly 15% Platform Verification Fee
-  const workerTotal = Number((rewardPerWorker * workerCount).toFixed(2));
-  const platformFee = Number((workerTotal * 0.15).toFixed(2));
-  const totalPayable = Number((workerTotal + platformFee).toFixed(2));
+  // Exact integer-paisa calculations synced from PLATFORM_RULES.microJobVerificationFeePercent (20%)
+  const feePercent = PLATFORM_RULES.microJobVerificationFeePercent;
+  const rewardPaisa = Math.round(rewardPerWorker * 100);
+  const workerTotalPaisa = rewardPaisa * workerCount;
+  const platformFeePaisa = Math.round((workerTotalPaisa * feePercent) / 100);
+  const totalPayablePaisa = workerTotalPaisa + platformFeePaisa;
+  const workerTotal = workerTotalPaisa / 100;
+  const platformFee = platformFeePaisa / 100;
+  const totalPayable = totalPayablePaisa / 100;
 
   const currentMinReward = MIN_WORKER_REWARD;
 
@@ -259,7 +265,7 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500 dark:text-slate-400">পরিশোধিত বাজেট:</span>
-                <span className="font-black text-emerald-600 dark:text-emerald-400 tabular-nums">৳{totalPayable}</span>
+                <span className="font-black text-emerald-600 dark:text-emerald-400 tabular-nums">৳{totalPayable.toFixed(2)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500 dark:text-slate-400">Transaction ID:</span>
@@ -392,8 +398,8 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
               <div className="space-y-1">
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                   {isBn
-                    ? 'অতিরিক্ত কাস্টম প্রমাণ (ঐচ্ছিক — ওয়ার্কার ফর্মে আলাদা ইনপুট ফিল্ড হিসেবে দেখানো হবে)'
-                    : 'Additional Custom Proof (Optional — renders as an extra input field for workers)'}
+                    ? 'অতিরিক্ত কাস্টম প্রমাণ (ঐচ্ছিক)'
+                    : 'Extra Custom Proof (Optional)'}
                 </label>
                 <input
                   type="text"
@@ -403,11 +409,6 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
                   placeholder={isBn ? 'যেমন: আপনার প্রোফাইল লিংক বা জিমেইল আইডি দিন...' : 'e.g. Paste your profile link or email address...'}
                   className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500"
                 />
-              </div>
-
-              <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/60 dark:border-emerald-800/40 text-xs text-emerald-800 dark:text-emerald-300">
-                <span className="font-bold">{isBn ? 'ওয়ার্কারের জমা দিতে হবে: ' : 'Worker must submit: '}</span>
-                <span>{buildProofRequirementString()}</span>
               </div>
             </div>
 
@@ -446,19 +447,19 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
               </div>
             </div>
 
-            {/* Total Budget Breakdown (15% Verification Fee) */}
+            {/* Total Budget Breakdown (20% Verification Fee) */}
             <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 text-xs sm:text-sm space-y-1.5">
               <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                <span>ওয়ার্কার খরচ ({workerCount} × ৳{rewardPerWorker}):</span>
-                <span className="font-semibold text-slate-800 dark:text-slate-200 tabular-nums">৳{workerTotal} BDT</span>
+                <span>{isBn ? `ওয়ার্কার খরচ (${workerCount} × ৳${rewardPerWorker.toFixed(2)}):` : `Worker Cost (${workerCount} × ৳${rewardPerWorker.toFixed(2)}):`}</span>
+                <span className="font-semibold text-slate-800 dark:text-slate-200 tabular-nums">৳{workerTotal.toFixed(2)} BDT</span>
               </div>
               <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                <span>প্ল্যাটফর্ম ভেরিফিকেশন ফি (১৫%):</span>
-                <span className="font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">৳{platformFee} BDT</span>
+                <span>{isBn ? 'প্ল্যাটফর্ম ভেরিফিকেশন ফি (২০%):' : `Platform Verification Fee (${feePercent}%):`}</span>
+                <span className="font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">৳{platformFee.toFixed(2)} BDT</span>
               </div>
               <div className="flex justify-between font-black text-slate-900 dark:text-white pt-1.5 border-t border-slate-200 dark:border-slate-700 text-sm sm:text-base">
-                <span>সর্বমোট প্রদেয় বাজেট (Total Payable):</span>
-                <span className="text-emerald-600 dark:text-emerald-400 tabular-nums">৳{totalPayable} BDT</span>
+                <span>{isBn ? 'সর্বমোট প্রদেয় বাজেট (Total Payable):' : 'Total Payable:'}</span>
+                <span className="text-emerald-600 dark:text-emerald-400 tabular-nums">৳{totalPayable.toFixed(2)} BDT</span>
               </div>
             </div>
 
@@ -482,7 +483,7 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
                   </div>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                  ২. পরিমাণ: <strong>৳{totalPayable} BDT</strong> পাঠান এবং ফিরতি এসএমএসের <strong>TrxID</strong> নিচে লিখুন।
+                  ২. পরিমাণ: <strong>৳{totalPayable.toFixed(2)} BDT</strong> পাঠান এবং ফিরতি এসএমএসের <strong>TrxID</strong> নিচে লিখুন।
                 </p>
               </div>
 
@@ -544,7 +545,7 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
                 ) : (
                   <>
                     <PlusCircle className="w-4 h-4" />
-                    <span>{isBn ? `পেমেন্ট সম্পন্ন ও সাবমিট (৳${totalPayable})` : `Submit Job (৳${totalPayable})`}</span>
+                    <span>{isBn ? `পেমেন্ট সম্পন্ন ও সাবমিট (৳${totalPayable.toFixed(2)})` : `Submit Job (৳${totalPayable.toFixed(2)})`}</span>
                   </>
                 )}
               </button>

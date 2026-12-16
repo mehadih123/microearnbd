@@ -271,6 +271,7 @@ export interface AdsConfig {
   visibleBoxes?: AdBoxKey[];
   taskAdInterval?: 2 | 3;
   taskAdSlot?: TaskAdSlotKey;
+  quizAdInterval?: 1 | 2 | 3;
   quizAdCount?: number;
   updatedAtMs?: number;
   updatedBy?: string;

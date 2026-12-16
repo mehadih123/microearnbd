@@ -51,6 +51,7 @@ import {
 import { collection, onSnapshot } from 'firebase/firestore';
 import { Product, Order, MicroJob, TaskProofSubmission, Language, UserAccount, WithdrawalRequest, FeedbackItem, SupportMessageItem, GiftCode, AdsConfig, AdBoxKey, TaskAdSlotKey, AiSupportProvider, AiSupportAdminConfig } from '../types';
 import { playSound } from '../utils/audio';
+import { PLATFORM_RULES } from '../config/platformRules';
 import {
   auth,
   isAuthorizedAdminUser,
@@ -262,15 +263,30 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const [taskAdSlotDraft, setTaskAdSlotDraft] = useState<TaskAdSlotKey>(
     adsConfig.taskAdSlot || 'banner300x250'
   );
+  const [quizAdIntervalDraft, setQuizAdIntervalDraft] = useState<1 | 2 | 3>(
+    adsConfig.quizAdInterval === 2 ? 2 : adsConfig.quizAdInterval === 3 ? 3 : 1
+  );
   const [quizAdCountDraft, setQuizAdCountDraft] = useState<number>(
     typeof adsConfig.quizAdCount === 'number' ? adsConfig.quizAdCount : 1
   );
+  const [quizAdCountInput, setQuizAdCountInput] = useState<string>(
+    String(typeof adsConfig.quizAdCount === 'number' ? adsConfig.quizAdCount : 1)
+  );
 
   const [isSavingAds, setIsSavingAds] = useState<boolean>(false);
+  const [isApplyingRule, setIsApplyingRule] = useState<boolean>(false);
   const [adsNotice, setAdsNotice] = useState<{ text: string; isError: boolean } | null>(null);
+  const adsModalWasOpenRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      adsModalWasOpenRef.current = false;
+      return;
+    }
+    if (adsModalWasOpenRef.current) {
+      return;
+    }
+    adsModalWasOpenRef.current = true;
     setAdsEnabledDraft(Boolean(adsConfig.adsEnabled));
     setSmartLinkEnabledDraft(Boolean(adsConfig.smartLinkEnabled));
     setSmartLinkUrlDraft(adsConfig.smartLinkUrl || '');
@@ -309,7 +325,15 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     setVisibleBoxesDraft(ALL_AD_BOX_KEYS.filter(k => initialVisible.has(k)));
     setTaskAdIntervalDraft(adsConfig.taskAdInterval === 3 ? 3 : 2);
     setTaskAdSlotDraft(adsConfig.taskAdSlot || 'banner300x250');
-    setQuizAdCountDraft(typeof adsConfig.quizAdCount === 'number' ? adsConfig.quizAdCount : 1);
+    const resolvedQuizInterval: 1 | 2 | 3 =
+      adsConfig.quizAdInterval === 2 ? 2 : adsConfig.quizAdInterval === 3 ? 3 : 1;
+    const resolvedQuizCount =
+      typeof adsConfig.quizAdCount === 'number'
+        ? Math.max(0, Math.min(20, Math.floor(adsConfig.quizAdCount)))
+        : 1;
+    setQuizAdIntervalDraft(resolvedQuizInterval);
+    setQuizAdCountDraft(resolvedQuizCount);
+    setQuizAdCountInput(String(resolvedQuizCount));
   }, [isOpen, adsConfig]);
 
   const handleSaveAdsSettings = async (e?: React.FormEvent) => {
@@ -327,6 +351,11 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     }
 
     const trimmed300x250 = banner300x250CodeDraft.trim();
+    const parsedQuizCount = Math.floor(Number(quizAdCountInput));
+    const safeQuizCount =
+      quizAdCountInput.trim() !== '' && Number.isFinite(parsedQuizCount)
+        ? Math.max(0, Math.min(20, parsedQuizCount))
+        : Math.max(0, Math.min(20, Math.floor(Number(quizAdCountDraft) || 0)));
 
     const nextConfig: AdsConfig = {
       adsEnabled: adsEnabledDraft,
@@ -355,7 +384,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       visibleBoxes: visibleBoxesDraft,
       taskAdInterval: taskAdIntervalDraft,
       taskAdSlot: taskAdSlotDraft,
-      quizAdCount: Math.max(0, Math.min(20, Math.floor(Number(quizAdCountDraft) || 0)))
+      quizAdInterval: quizAdIntervalDraft,
+      quizAdCount: safeQuizCount
     };
 
     setIsSavingAds(true);
@@ -365,6 +395,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       } else {
         await saveAdsConfigToFirestore(nextConfig);
       }
+      setQuizAdCountDraft(safeQuizCount);
+      setQuizAdCountInput(String(safeQuizCount));
       playSound('success');
       setAdsNotice({
         text: 'অ্যাড সেটিংস সফলভাবে ক্লাউড স্টোরে সেভ হয়েছে এবং লাইভ সাইটে আপডেট হয়েছে! / Ads settings saved to Cloud Store & updated live!',
@@ -379,6 +411,57 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       setAdsNotice({ text: message, isError: true });
     } finally {
       setIsSavingAds(false);
+    }
+  };
+
+  // Immediately persist Quiz / Task Ad Rule updates live without scrolling to the bottom Save button
+  const applyAdRuleLive = async (
+    overrides: Partial<Pick<AdsConfig, 'taskAdInterval' | 'taskAdSlot' | 'quizAdInterval' | 'quizAdCount'>>
+  ) => {
+    const nextTaskInterval: 2 | 3 = overrides.taskAdInterval ?? taskAdIntervalDraft;
+    const nextTaskSlot: TaskAdSlotKey = overrides.taskAdSlot ?? taskAdSlotDraft;
+    const nextQuizInterval: 1 | 2 | 3 = overrides.quizAdInterval ?? quizAdIntervalDraft;
+    const nextQuizCount =
+      typeof overrides.quizAdCount === 'number'
+        ? Math.max(0, Math.min(20, Math.floor(overrides.quizAdCount)))
+        : quizAdCountDraft;
+
+    setTaskAdIntervalDraft(nextTaskInterval);
+    setTaskAdSlotDraft(nextTaskSlot);
+    setQuizAdIntervalDraft(nextQuizInterval);
+    setQuizAdCountDraft(nextQuizCount);
+    setQuizAdCountInput(String(nextQuizCount));
+
+    const liveMergedConfig: AdsConfig = {
+      ...adsConfig,
+      taskAdInterval: nextTaskInterval,
+      taskAdSlot: nextTaskSlot,
+      quizAdInterval: nextQuizInterval,
+      quizAdCount: nextQuizCount
+    };
+
+    setIsApplyingRule(true);
+    setAdsNotice(null);
+    try {
+      if (onSaveAdsConfig) {
+        await onSaveAdsConfig(liveMergedConfig);
+      } else {
+        await saveAdsConfigToFirestore(liveMergedConfig);
+      }
+      playSound('success');
+      setAdsNotice({
+        text: `লাইভ আপডেট সম্পন্ন! কুইজ রুল: প্রতি ${nextQuizInterval} বার পর পর ${nextQuizCount}টি অ্যাড।`,
+        isError: false
+      });
+    } catch (err: unknown) {
+      playSound('error');
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'অ্যাড রুল লাইভ আপডেট করতে সমস্যা হয়েছে।';
+      setAdsNotice({ text: message, isError: true });
+    } finally {
+      setIsApplyingRule(false);
     }
   };
 
@@ -1515,7 +1598,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                           )}
                         </div>
                         <p className="text-xs text-slate-400 mt-0.5">
-                          নতুন মাইক্রো-টাস্ক তৈরি, জব রিওয়ার্ড ও ১৫% ফি রিভিউ, ইউজার প্রুফ সাবমিশন যাচাই ও অনুমোদন
+                          নতুন মাইক্রো-টাস্ক তৈরি, জব রিওয়ার্ড ও ২০% ফি রিভিউ, ইউজার প্রুফ সাবমিশন যাচাই ও অনুমোদন
                         </p>
                       </div>
                     </div>
@@ -3697,9 +3780,14 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       const effectiveReward = hasValidCustomReward
                         ? Number(parsedCustomReward.toFixed(2))
                         : Number(job.reward || 0);
-                      const workerTotal = Number((effectiveReward * job.totalSlots).toFixed(2));
-                      const verificationFee15 = Number((workerTotal * 0.15).toFixed(2));
-                      const totalBkashAmount = Number((workerTotal + verificationFee15).toFixed(2));
+                      const feePercent = PLATFORM_RULES.microJobVerificationFeePercent;
+                      const effectiveRewardPaisa = Math.round(effectiveReward * 100);
+                      const workerTotalPaisa = effectiveRewardPaisa * job.totalSlots;
+                      const verificationFeePaisa = Math.round((workerTotalPaisa * feePercent) / 100);
+                      const totalBkashPaisa = workerTotalPaisa + verificationFeePaisa;
+                      const workerTotal = workerTotalPaisa / 100;
+                      const verificationFee = verificationFeePaisa / 100;
+                      const totalBkashAmount = totalBkashPaisa / 100;
                       const isApprovingThis = approvingJobId === job.id;
 
                       return (
@@ -3811,7 +3899,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                           </div>
                         </div>
 
-                        {/* Admin Custom Per-Worker Reward Override & 15% Fee / Auto bKash Calculator */}
+                        {/* Admin Custom Per-Worker Reward Override & 20% Fee / Auto bKash Calculator */}
                         {isPendingApproval && (
                           <div className="p-3.5 rounded-xl bg-slate-900/90 border border-amber-500/30 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                             <div className="space-y-1.5">
@@ -3849,8 +3937,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                 <span className="font-mono font-bold text-white">৳{workerTotal.toFixed(2)}</span>
                               </div>
                               <div className="flex justify-between text-slate-300">
-                                <span>প্ল্যাটফর্ম ভেরিফিকেশন ফি (১৫%):</span>
-                                <span className="font-mono font-bold text-amber-400">৳{verificationFee15.toFixed(2)}</span>
+                                <span>প্ল্যাটফর্ম ভেরিফিকেশন ফি (২০%):</span>
+                                <span className="font-mono font-bold text-amber-400">৳{verificationFee.toFixed(2)}</span>
                               </div>
                               <div className="flex justify-between pt-1.5 border-t border-slate-800 font-black text-emerald-400">
                                 <span>মোট বিকাশ পেমেন্ট (Total bKash Amount):</span>
@@ -5338,18 +5426,18 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                           <button
                             key={val}
                             type="button"
+                            disabled={isApplyingRule}
                             onClick={() => {
                               playSound('click');
-                              setTaskAdIntervalDraft(val);
-                              setAdsNotice(null);
+                              void applyAdRuleLive({ taskAdInterval: val });
                             }}
-                            className={`px-3 py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                            className={`px-3 py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer disabled:opacity-60 ${
                               selected
                                 ? 'bg-violet-600/30 border-violet-500 text-white shadow-sm'
                                 : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
                             }`}
                           >
-                            {val === 2 ? 'প্রতি ২ বার পর (Default)' : 'প্রতি ৩ বার পর'}
+                            {val === 2 ? 'প্রতি ২ বার পর পর' : 'প্রতি ৩ বার পর পর'}
                           </button>
                         );
                       })}
@@ -5363,11 +5451,11 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                     </label>
                     <select
                       value={taskAdSlotDraft}
+                      disabled={isApplyingRule}
                       onChange={e => {
-                        setTaskAdSlotDraft(e.target.value as TaskAdSlotKey);
-                        setAdsNotice(null);
+                        void applyAdRuleLive({ taskAdSlot: e.target.value as TaskAdSlotKey });
                       }}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-violet-500 text-xs sm:text-sm font-bold text-white outline-none cursor-pointer"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-violet-500 text-xs sm:text-sm font-bold text-white outline-none cursor-pointer disabled:opacity-60"
                     >
                       <option value="banner300x250">Banner 300x250 (Default)</option>
                       <option value="banner468x60">Banner 468x60</option>
@@ -5380,59 +5468,128 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                   </div>
                 </div>
 
-                {/* Dedicated Quiz Ad Rule: Custom Ad Count After Every 1 Quiz Play */}
-                <div className="pt-3 border-t border-slate-700/70 space-y-2.5">
+                {/* Dedicated Clean Quiz Ad Rule (Matching Interval Style + Instant Live Effect) */}
+                <div className="pt-3.5 border-t border-slate-700/70 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                       <h5 className="font-bold text-xs sm:text-sm text-amber-300">
-                        কুইজ অ্যাড রুল — প্রতি ১টি কুইজ খেলার পর কাস্টম অ্যাড সংখ্যা
+                        কুইজ অ্যাড রুল (Quiz Ad Rule)
                       </h5>
                       <p className="text-[11px] text-slate-400 mt-0.5">
-                        প্রতি ১টি কুইজ প্লে সম্পন্ন হলেই অ্যাডমিন সেট করা কাস্টম সংখ্যা অনুযায়ী (১, ২, ৩ বা যেকোনো সংখ্যা) অ্যাড প্রদর্শিত হবে।
+                        নির্বাচন বা প্রয়োগ করলেই তাৎক্ষণিক লাইভ কার্যকর হবে।
                       </p>
                     </div>
                     <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-[11px] font-bold text-amber-200 self-start sm:self-center shrink-0 tabular-nums">
-                      1 Quiz Play → {quizAdCountDraft} Ad(s)
+                      প্রতি {quizAdIntervalDraft} বার পর → {quizAdCountDraft === 0 ? 'বন্ধ (0)' : `${quizAdCountDraft}টি অ্যাড`}
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    {[0, 1, 2, 3, 5].map(preset => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => {
-                          playSound('click');
-                          setQuizAdCountDraft(preset);
-                          setAdsNotice(null);
-                        }}
-                        className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer tabular-nums ${
-                          quizAdCountDraft === preset
-                            ? 'bg-amber-600/30 border-amber-500 text-white shadow-sm'
-                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {preset === 0 ? 'বন্ধ (0)' : `${preset}টি অ্যাড`}
-                      </button>
-                    ))}
-                    <div className="flex items-center gap-2 ml-auto">
-                      <label className="text-xs font-semibold text-slate-300">কাস্টম সংখ্যা:</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={20}
-                        step={1}
-                        onWheel={(e) => e.currentTarget.blur()}
-                        value={quizAdCountDraft}
-                        onChange={e => {
-                          const parsed = Math.floor(Number(e.target.value));
-                          setQuizAdCountDraft(Number.isFinite(parsed) ? Math.max(0, Math.min(20, parsed)) : 0);
-                          setAdsNotice(null);
-                        }}
-                        className="w-20 px-3 py-2 rounded-xl bg-slate-900 border border-amber-500/50 focus:border-amber-400 text-xs sm:text-sm font-bold text-white outline-none font-mono tabular-nums"
-                      />
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
+                    {/* Quiz Frequency Selector (matches task interval style with প্রতি ১ বার পর পর) */}
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-slate-300">
+                        অ্যাড দেখানোর ব্যবধান (Quiz Interval)
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {([1, 2, 3] as const).map(val => {
+                          const selected = quizAdIntervalDraft === val;
+                          return (
+                            <button
+                              key={val}
+                              type="button"
+                              disabled={isApplyingRule}
+                              onClick={() => {
+                                playSound('click');
+                                void applyAdRuleLive({ quizAdInterval: val });
+                              }}
+                              className={`px-2 py-2.5 rounded-xl border text-[11px] sm:text-xs font-bold transition-all cursor-pointer disabled:opacity-60 ${
+                                selected
+                                  ? 'bg-amber-600/30 border-amber-500 text-white shadow-sm'
+                                  : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              {val === 1
+                                ? 'প্রতি ১ বার পর পর'
+                                : val === 2
+                                  ? 'প্রতি ২ বার পর পর'
+                                  : 'প্রতি ৩ বার পর পর'}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Clean Custom Ad Count Input + Instant Apply */}
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-slate-300">
+                        কাস্টম অ্যাড সংখ্যা (০–২০, ০ = বন্ধ)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={20}
+                          step={1}
+                          onWheel={e => e.currentTarget.blur()}
+                          value={quizAdCountInput}
+                          onChange={e => {
+                            const raw = e.target.value;
+                            setQuizAdCountInput(raw);
+                            const parsed = Math.floor(Number(raw));
+                            if (raw.trim() !== '' && Number.isFinite(parsed)) {
+                              setQuizAdCountDraft(Math.max(0, Math.min(20, parsed)));
+                            }
+                            setAdsNotice(null);
+                          }}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const parsed = Math.floor(Number(quizAdCountInput));
+                              const safeCount =
+                                quizAdCountInput.trim() !== '' && Number.isFinite(parsed)
+                                  ? Math.max(0, Math.min(20, parsed))
+                                  : 0;
+                              void applyAdRuleLive({ quizAdCount: safeCount });
+                            }
+                          }}
+                          className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-slate-900 border border-amber-500/50 focus:border-amber-400 text-xs sm:text-sm font-bold text-white outline-none font-mono tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          disabled={isApplyingRule}
+                          onClick={() => {
+                            const parsed = Math.floor(Number(quizAdCountInput));
+                            const safeCount =
+                              quizAdCountInput.trim() !== '' && Number.isFinite(parsed)
+                                ? Math.max(0, Math.min(20, parsed))
+                                : 0;
+                            void applyAdRuleLive({ quizAdCount: safeCount });
+                          }}
+                          className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 text-xs font-black transition-all cursor-pointer shrink-0"
+                        >
+                          {isApplyingRule ? 'আপডেট...' : 'প্রয়োগ করুন'}
+                        </button>
+                      </div>
                     </div>
                   </div>
+
+                  {adsNotice && (
+                    <div
+                      className={`px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center gap-2 ${
+                        adsNotice.isError
+                          ? 'bg-rose-950/60 border-rose-700 text-rose-300'
+                          : 'bg-emerald-950/60 border-emerald-700 text-emerald-300'
+                      }`}
+                    >
+                      {adsNotice.isError ? (
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>{adsNotice.text}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 

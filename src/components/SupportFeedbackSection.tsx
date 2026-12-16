@@ -12,10 +12,12 @@ import {
   HelpCircle,
   MessageCircle,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Facebook
 } from 'lucide-react';
 import { FeedbackItem, UserAccount, Language } from '../types';
 import { playSound } from '../utils/audio';
+import { PLATFORM_RULES } from '../config/platformRules';
 
 interface SupportFeedbackSectionProps {
   currentUser: UserAccount | null;
@@ -248,15 +250,46 @@ export const SupportFeedbackSection: React.FC<SupportFeedbackSectionProps> = ({
 
               <div className="space-y-2.5 text-sm">
                 <a
-                  href="https://t.me/"
+                  href={PLATFORM_RULES.facebookUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
+                  onClick={() => playSound('click')}
+                  className="p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 flex items-center gap-3 text-blue-900 dark:text-blue-200 hover:bg-blue-100 transition-colors cursor-pointer"
+                >
+                  <Facebook className="w-5 h-5 text-blue-600 shrink-0" />
+                  <div>
+                    <div className="font-bold text-sm">অফিসিয়াল ফেসবুক পেজ</div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300">নতুন আপডেট ও কমিউনিটিতে যুক্ত হোন</div>
+                  </div>
+                </a>
+
+                <a
+                  href={PLATFORM_RULES.telegramUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => playSound('click')}
                   className="p-3.5 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 flex items-center gap-3 text-teal-900 dark:text-teal-200 hover:bg-teal-100 transition-colors cursor-pointer"
                 >
                   <MessageCircle className="w-5 h-5 text-teal-600 shrink-0" />
                   <div>
                     <div className="font-bold text-sm">অফিসিয়াল টেলিগ্রাম সাপোর্ট</div>
-                    <div className="text-xs text-slate-600 dark:text-slate-300">২৪/৭ লাইভ এজেন্ট সহায়তা</div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300">{PLATFORM_RULES.telegramHandle} • ২৪/৭ সহায়তা</div>
+                  </div>
+                </a>
+
+                <a
+                  href={PLATFORM_RULES.tiktokUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => playSound('click')}
+                  className="p-3.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 flex items-center gap-3 text-slate-900 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                >
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="w-5 h-5 text-slate-900 dark:text-white shrink-0">
+                    <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1v-3.5a6.37 6.37 0 0 0-.79-.05A6.34 6.34 0 0 0 3.15 15.3 6.34 6.34 0 0 0 9.49 21.64a6.34 6.34 0 0 0 6.34-6.34V8.81a8.26 8.26 0 0 0 4.76 1.52V6.88a4.82 4.82 0 0 1-1-.19Z" />
+                  </svg>
+                  <div>
+                    <div className="font-bold text-sm">অফিসিয়াল টিকটক</div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300">{PLATFORM_RULES.tiktokHandle}</div>
                   </div>
                 </a>
 

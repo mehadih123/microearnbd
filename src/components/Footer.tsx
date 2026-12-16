@@ -7,11 +7,14 @@ import {
   Mail, 
   ExternalLink,
   MessageSquare,
-  Shield
+  Shield,
+  Facebook,
+  Send
 } from 'lucide-react';
 import { playSound } from '../utils/audio';
 import { Language, AppTab } from '../types';
 import { PolicyPageType } from './PolicyTrustModal';
+import { PLATFORM_RULES } from '../config/platformRules';
 
 interface FooterProps {
   onOpenWallet: () => void;
@@ -25,6 +28,7 @@ interface FooterProps {
   onOpenCaptcha?: () => void;
   onSelectTab?: (tab: AppTab) => void;
   language: Language;
+  isAuthenticated?: boolean;
 }
 
 export const Footer: React.FC<FooterProps> = ({
@@ -38,7 +42,8 @@ export const Footer: React.FC<FooterProps> = ({
   onOpenQuizJob,
   onOpenCaptcha,
   onSelectTab,
-  language
+  language,
+  isAuthenticated = false
 }) => {
   const isBn = language === 'bn';
   const clickCountRef = useRef<number>(0);
@@ -228,15 +233,54 @@ export const Footer: React.FC<FooterProps> = ({
                   {isBn ? 'টেলিগ্রাম ও কমিউনিটি সাপোর্ট' : 'Telegram & Community Support'}
                 </button>
               </div>
+              <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                <a
+                  href={PLATFORM_RULES.facebookUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => playSound('click')}
+                  aria-label="Official Facebook"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                >
+                  <Facebook className="w-3.5 h-3.5 shrink-0" />
+                  <span>Facebook</span>
+                </a>
+                <a
+                  href={PLATFORM_RULES.telegramUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => playSound('click')}
+                  aria-label="Official Telegram"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5 shrink-0" />
+                  <span>Telegram</span>
+                </a>
+                <a
+                  href={PLATFORM_RULES.tiktokUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => playSound('click')}
+                  aria-label="Official TikTok"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                >
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="w-3.5 h-3.5 shrink-0">
+                    <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1v-3.5a6.37 6.37 0 0 0-.79-.05A6.34 6.34 0 0 0 3.15 15.3 6.34 6.34 0 0 0 9.49 21.64a6.34 6.34 0 0 0 6.34-6.34V8.81a8.26 8.26 0 0 0 4.76 1.52V6.88a4.82 4.82 0 0 1-1-.19Z" />
+                  </svg>
+                  <span>TikTok</span>
+                </a>
+              </div>
             </div>
-            <div className="pt-1">
-              <button
-                onClick={() => { playSound('click'); onOpenWallet(); }}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-pink-50 dark:bg-pink-950/60 text-pink-700 dark:text-pink-300 font-extrabold text-xs sm:text-sm border border-pink-200 dark:border-pink-800 hover:border-pink-500 transition-colors cursor-pointer"
-              >
-                bKash Personal: 01312839525
-              </button>
-            </div>
+            {isAuthenticated && (
+              <div className="pt-1">
+                <button
+                  onClick={() => { playSound('click'); onOpenWallet(); }}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-pink-50 dark:bg-pink-950/60 text-pink-700 dark:text-pink-300 font-extrabold text-xs sm:text-sm border border-pink-200 dark:border-pink-800 hover:border-pink-500 transition-colors cursor-pointer"
+                >
+                  bKash Personal: 01312839525
+                </button>
+              </div>
+            )}
           </div>
 
         </div>

@@ -113,9 +113,6 @@ export const CaptchaModal: React.FC<CaptchaModalProps> = ({
                   +২০ কয়েন
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {isBn ? '৫০,০০০+ ক্যাপচা পুল • সঠিক বাটন বেছে নিন' : '50,000+ Captchas • Tap matching code button'}
-              </p>
             </div>
           </div>
 
@@ -200,7 +197,7 @@ export const CaptchaModal: React.FC<CaptchaModalProps> = ({
           <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-4">
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
               <span className="font-bold text-indigo-600 dark:text-indigo-400">
-                {isBn ? `ক্যাপচা #${challenge.id}` : `Captcha #${challenge.id}`}
+                {isBn ? 'সহজ ক্যাপচা' : 'Easy Captcha'}
               </span>
               <div className="flex items-center gap-3">
                 <span>{isBn ? `সমাধান: ${solvedCount}টি` : `Solved: ${solvedCount}`}</span>
@@ -215,27 +212,29 @@ export const CaptchaModal: React.FC<CaptchaModalProps> = ({
               </div>
             </div>
 
-            {/* Unselectable SVG Captcha Plate */}
+            {/* Clean High-Contrast SVG Captcha Plate */}
             <div className="relative rounded-2xl bg-slate-900 border-2 border-indigo-500/40 p-4 overflow-hidden select-none shadow-inner">
               <svg viewBox="0 0 280 76" className="w-full h-20">
                 <defs>
-                  <pattern id="captchaGrid" width="14" height="14" patternUnits="userSpaceOnUse">
-                    <path d="M 14 0 L 0 0 0 14" fill="none" stroke="rgba(148,163,184,0.12)" strokeWidth="1" />
+                  <pattern id="captchaGrid" width="16" height="16" patternUnits="userSpaceOnUse">
+                    <path d="M 16 0 L 0 0 0 16" fill="none" stroke="rgba(148,163,184,0.1)" strokeWidth="1" />
                   </pattern>
                 </defs>
                 <rect width="280" height="76" fill="url(#captchaGrid)" />
-                <path d="M 12 22 Q 95 62, 180 20 T 268 54" fill="none" stroke="rgba(99,102,241,0.35)" strokeWidth="2" />
-                <path d="M 18 58 Q 110 14, 195 55 T 265 24" fill="none" stroke="rgba(20,184,166,0.3)" strokeWidth="1.5" />
+                <path d="M 16 40 Q 140 24, 264 40" fill="none" stroke="rgba(99,102,241,0.18)" strokeWidth="1.5" />
                 {challenge.glyphs.map((g, idx) => {
-                  const x = 44 + idx * 48;
-                  const y = 46 + g.dy;
+                  const total = Math.max(1, challenge.glyphs.length);
+                  const spacing = total <= 4 ? 54 : 46;
+                  const startX = 140 - ((total - 1) * spacing) / 2;
+                  const x = startX + idx * spacing;
+                  const y = 48 + g.dy;
                   return (
                     <text
                       key={idx}
                       x={x}
                       y={y}
                       fill={g.color}
-                      fontSize="32"
+                      fontSize="36"
                       fontWeight="900"
                       fontFamily="monospace"
                       textAnchor="middle"
@@ -291,8 +290,8 @@ export const CaptchaModal: React.FC<CaptchaModalProps> = ({
 
           <p className="text-[11px] text-center text-slate-400 dark:text-slate-500">
             {isBn
-              ? 'বিজ্ঞাপনমুক্ত ক্যাপচা জোন • শুধুমাত্র সঠিক কোড নির্বাচনের জন্যই কয়েন প্রদান করা হয়'
-              : 'Ad-free captcha zone • Coins are awarded strictly for accurate selections'}
+              ? 'শুধুমাত্র সঠিক উত্তরের জন্যই কয়েন প্রদান করা হয়'
+              : 'Coins are awarded for accurate selections'}
           </p>
 
         </div>

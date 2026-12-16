@@ -14,10 +14,12 @@ import {
   MessageSquarePlus,
   ChevronDown,
   ChevronUp,
-  AlertCircle
+  AlertCircle,
+  Facebook
 } from 'lucide-react';
 import { FeedbackItem, Language, SupportMessageItem, UserAccount } from '../types';
 import { playSound } from '../utils/audio';
+import { PLATFORM_RULES } from '../config/platformRules';
 
 export type PolicyPageType = 'privacy' | 'terms' | 'contact';
 
@@ -589,9 +591,35 @@ export const PolicyTrustModal: React.FC<PolicyTrustModalProps> = ({
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">
                   {isBn ? 'অন্যান্য অফিসিয়াল যোগাযোগ মাধ্যম' : 'Other Official Support Channels'}
                 </div>
-                <div className="grid grid-cols-1 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <a
-                    href="https://t.me/MicroEarnBD"
+                    href={PLATFORM_RULES.facebookUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => playSound('click')}
+                    className="p-4 rounded-2xl bg-slate-50 hover:bg-blue-50 dark:bg-slate-800/70 dark:hover:bg-blue-950/30 border border-slate-200 dark:border-slate-700 hover:border-blue-600 transition-all flex flex-col justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center">
+                        <Facebook className="w-4 h-4" />
+                      </div>
+                      <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+                    </div>
+                    <div>
+                      <div className="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white">
+                        {isBn ? 'অফিসিয়াল ফেসবুক' : 'Official Facebook'}
+                      </div>
+                      <div className="text-[11px] text-blue-600 dark:text-blue-400 font-semibold mt-0.5">
+                        MicroEarn BD
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                        {isBn ? 'পেজ ফলো করুন ও আপডেট পান' : 'Follow our page for updates'}
+                      </p>
+                    </div>
+                  </a>
+
+                  <a
+                    href={PLATFORM_RULES.telegramUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => playSound('click')}
@@ -605,13 +633,41 @@ export const PolicyTrustModal: React.FC<PolicyTrustModalProps> = ({
                     </div>
                     <div>
                       <div className="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white">
-                        অফিসিয়াল টেলিগ্রাম
+                        {isBn ? 'অফিসিয়াল টেলিগ্রাম' : 'Official Telegram'}
                       </div>
                       <div className="text-[11px] text-sky-600 dark:text-sky-400 font-mono mt-0.5">
-                        @MicroEarnBD
+                        {PLATFORM_RULES.telegramHandle}
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                        তাৎক্ষণিক আপডেট ও কমিউনিটি সাপোর্ট
+                        {isBn ? 'তাৎক্ষণিক আপডেট ও কমিউনিটি সাপোর্ট' : 'Instant updates & community support'}
+                      </p>
+                    </div>
+                  </a>
+
+                  <a
+                    href={PLATFORM_RULES.tiktokUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => playSound('click')}
+                    className="p-4 rounded-2xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-slate-900 dark:hover:border-slate-300 transition-all flex flex-col justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="w-9 h-9 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 flex items-center justify-center">
+                        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current" aria-hidden="true">
+                          <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1V9.01a6.27 6.27 0 0 0-.79-.05 6.34 6.34 0 0 0-6.34 6.34 6.34 6.34 0 0 0 6.34 6.34 6.34 6.34 0 0 0 6.33-6.34V8.69a8.18 8.18 0 0 0 4.78 1.52V6.76a4.85 4.85 0 0 1-1.01-.07Z" />
+                        </svg>
+                      </div>
+                      <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+                    </div>
+                    <div>
+                      <div className="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white">
+                        {isBn ? 'অফিসিয়াল টিকটক' : 'Official TikTok'}
+                      </div>
+                      <div className="text-[11px] text-slate-700 dark:text-slate-300 font-mono mt-0.5 break-all">
+                        {PLATFORM_RULES.tiktokHandle}
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                        {isBn ? 'গাইড ভিডিও ও নতুন আপডেট' : 'Guide videos & latest updates'}
                       </p>
                     </div>
                   </a>
@@ -629,13 +685,13 @@ export const PolicyTrustModal: React.FC<PolicyTrustModalProps> = ({
                     </div>
                     <div>
                       <div className="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white">
-                        অফিসিয়াল সাপোর্ট জিমেইল
+                        {isBn ? 'অফিসিয়াল সাপোর্ট জিমেইল' : 'Official Support Gmail'}
                       </div>
                       <div className="text-[11px] text-indigo-600 dark:text-indigo-400 font-mono mt-0.5 break-all">
                         microearnbd.official@gmail.com
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                        অফিশিয়াল ও ব্যবসায়িক যোগাযোগ (১২-২৪ ঘণ্টা)
+                        {isBn ? 'অফিশিয়াল ও ব্যবসায়িক যোগাযোগ (১২-২৪ ঘণ্টা)' : 'Official & business inquiries (12-24h)'}
                       </p>
                     </div>
                   </a>

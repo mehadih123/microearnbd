@@ -1,4 +1,5 @@
 import { GoogleGenAI, ThinkingLevel, type Content, type Part } from '@google/genai';
+import { PLATFORM_RULES, buildPlatformRulesPromptSection } from './src/config/platformRules.ts';
 
 export interface CfWorkerEnv {
   ASSETS?: {
@@ -93,6 +94,15 @@ interface SupportContextPayload {
   activeTab?: string;
   activeJobsCount?: number;
   publishedProductsCount?: number;
+  taskAdInterval?: number;
+  quizAdInterval?: number;
+  quizAdCount?: number;
+  platformFeePercent?: number;
+  referralBonusBdt?: number;
+  minWithdrawalBdt?: number;
+  taskCoinReward?: number;
+  coinsPerBdt?: number;
+  spinCostBdt?: number;
 }
 
 interface FirestoreDocFields {
@@ -480,16 +490,12 @@ const MICROEARN_BASE_SYSTEM_INSTRUCTION = `You are the **MicroEarn BD AI Assista
 
 === HELPFUL ASSISTANT SCOPE (MICROEARN BD + GENERAL & EXTERNAL TOPICS) ===
 1. **General Knowledge & External Companies / Websites / Brands**:
-   - Answer general knowledge, everyday questions, study/math help, writing help, business tips, and questions about external companies, websites, brands, or organizations (such as Al Khidma Natural Care, Victory with Ash, online stores, apps, or services) warmly and helpfully using your general knowledge.
+   - Answer general knowledge, everyday questions, study/math help, writing help, business tips, and questions about external companies, websites, brands, or organizations warmly and helpfully using your general knowledge.
    - NEVER reply with restrictive boilerplate like "I don't have official database access", "I am limited to MicroEarn BD topics", or "I cannot answer outside MicroEarn BD". Always share helpful, clear context and practical information first.
    - Only when a user specifically asks to verify unverified claims about an external business, legitimacy, medical claim, or financial/investment offer, add one brief, friendly reminder encouraging them to double-check official pages before sending money or sharing personal details.
 2. **MicroEarn BD Platform Expert (Verified Facts)**:
-   - Joining and earning on MicroEarn BD is 100% free (no activation or deposit fee).
-   - Math Task, Quiz Job, Captcha Solving: +20 Coins per right answer; 1,000 Coins = ৳1.00 BDT.
-   - Reselling Hub: Zero-investment wholesale reselling with Pending Escrow until COD delivery & Admin verification.
-   - Spin & Win: ৳5, ৳10, ৳15, ৳20 BDT cash slots (1 Spin = ৳10 BDT).
-   - Minimum Withdrawal: ৳100 BDT, 0% service fee, bKash Personal with Firebase Re-Authentication (typically 15 minutes to 3 hours).
-   - MicroEarn BD NEVER asks for activation fees, withdrawal fees, passwords, or bKash PIN/OTP.
+   - For MicroEarn BD platform policies, always follow the latest synced rules section below strictly—never quote outdated percentages, old contact emails, removed features, fake promo codes, or payment numbers to logged-out visitors.
+   - For private account/payment/manual admin actions, direct users to **মতামত ও অভিযোগ (Support & Complaints)** in the app, email **${PLATFORM_RULES.officialEmail}**, or Telegram **${PLATFORM_RULES.telegramHandle}**.
 3. **Image, Screenshot & Document Inspection**:
    - When an image, photo, screenshot, or PDF document is attached, carefully inspect what is actually visible in it (text, numbers, payment TrxIDs, errors, product photos, or general scenes) and give clear, helpful answers directly based on what you see.`;
 
@@ -509,7 +515,21 @@ function buildContextualSystemInstruction(context?: SupportContextPayload): stri
       ? Math.max(0, Math.floor(context.publishedProductsCount))
       : 0;
 
+  const syncedRules = buildPlatformRulesPromptSection({
+    taskAdInterval: context?.taskAdInterval,
+    quizAdInterval: context?.quizAdInterval,
+    quizAdCount: context?.quizAdCount,
+    platformFeePercent: context?.platformFeePercent,
+    referralBonusBdt: context?.referralBonusBdt,
+    minWithdrawalBdt: context?.minWithdrawalBdt,
+    taskCoinReward: context?.taskCoinReward,
+    coinsPerBdt: context?.coinsPerBdt,
+    spinCostBdt: context?.spinCostBdt,
+  });
+
   return `${MICROEARN_BASE_SYSTEM_INSTRUCTION}
+
+${syncedRules}
 
 === LIVE PUBLIC PLATFORM CONTEXT (PRIVACY-SANDBOXED, NO USER PII OR FINANCIAL DATA) ===
 - Session Type: ${authStatus}

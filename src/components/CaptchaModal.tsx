@@ -10,6 +10,7 @@ interface CaptchaModalProps {
   coins: number;
   balance: number;
   onWinCaptchaCoins: (coinsWon: number) => Promise<boolean | void> | boolean | void;
+  onRecordAttempt?: (isCorrect: boolean, coinsWon: number) => Promise<boolean | void> | boolean | void;
   onConvertCoins: () => Promise<void> | void;
   onShowToast: (msg: string) => void;
   onTaskSubmitted?: () => void;
@@ -24,6 +25,7 @@ export const CaptchaModal: React.FC<CaptchaModalProps> = ({
   coins,
   balance,
   onWinCaptchaCoins,
+  onRecordAttempt,
   onConvertCoins,
   onShowToast,
   onTaskSubmitted,
@@ -69,19 +71,25 @@ export const CaptchaModal: React.FC<CaptchaModalProps> = ({
       return;
     }
 
-    if (idx === challenge.correctIndex) {
-      submissionLockRef.current = true;
-      setIsProcessingReward(true);
+    const isCorrect = idx === challenge.correctIndex;
+    submissionLockRef.current = true;
+    setIsProcessingReward(true);
 
-      try {
-        const credited = await onWinCaptchaCoins(20);
+    try {
+      const allowed = onRecordAttempt
+        ? await onRecordAttempt(isCorrect, isCorrect ? 20 : 0)
+        : isCorrect
+          ? await onWinCaptchaCoins(20)
+          : true;
 
-        if (!isMountedRef.current) return;
-        if (credited === false) {
-          setFeedback({ type: 'error', text: limitReachedMessage });
-          return;
-        }
+      if (!isMountedRef.current) return;
+      if (allowed === false) {
+        playSound('error');
+        setFeedback({ type: 'error', text: limitReachedMessage });
+        return;
+      }
 
+      if (isCorrect) {
         playSound('coin');
         setSolvedCount(prev => prev + 1);
         setFeedback({
@@ -91,25 +99,23 @@ export const CaptchaModal: React.FC<CaptchaModalProps> = ({
             : 'Correct Captcha! +20 Coins added to your Coin Wallet!'
         });
         onShowToast(isBn ? '+২০ কয়েন যোগ হয়েছে!' : '+20 Coins earned!');
-        setChallenge(generateCaptchaChallenge());
-        onTaskSubmitted?.();
-      } finally {
-        submissionLockRef.current = false;
-        if (isMountedRef.current) {
-          setIsProcessingReward(false);
-        }
+      } else {
+        // WRONG ANSWER PENALTY: Count attempt toward daily limit, skip to a brand new captcha without coins
+        playSound('error');
+        setFeedback({
+          type: 'error',
+          text: isBn
+            ? 'ভুল ক্যাপচা! একই ক্যাপচা পুনরায় করার সুযোগ নেই — নতুন ক্যাপচা দেওয়া হয়েছে।'
+            : 'Wrong selection! Penalty: skipped immediately to a brand new captcha.'
+        });
       }
-    } else {
-      // WRONG ANSWER PENALTY: Do NOT allow retry on the same captcha — immediately skip to a brand new one!
-      playSound('error');
       setChallenge(generateCaptchaChallenge());
-      setFeedback({
-        type: 'error',
-        text: isBn
-          ? 'ভুল ক্যাপচা! একই ক্যাপচা পুনরায় করার সুযোগ নেই — নতুন ক্যাপচা দেওয়া হয়েছে।'
-          : 'Wrong selection! Penalty: skipped immediately to a brand new captcha.'
-      });
       onTaskSubmitted?.();
+    } finally {
+      submissionLockRef.current = false;
+      if (isMountedRef.current) {
+        setIsProcessingReward(false);
+      }
     }
   };
 

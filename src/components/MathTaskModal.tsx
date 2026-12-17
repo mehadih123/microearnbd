@@ -10,6 +10,7 @@ interface MathTaskModalProps {
   coins: number;
   balance: number;
   onWinMathCoins: (coinsWon: number) => Promise<boolean | void> | boolean | void;
+  onRecordAttempt?: (isCorrect: boolean, coinsWon: number) => Promise<boolean | void> | boolean | void;
   onConvertCoins: () => Promise<void> | void;
   onShowToast: (msg: string) => void;
   onTaskSubmitted?: () => void;
@@ -24,6 +25,7 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
   coins,
   balance,
   onWinMathCoins,
+  onRecordAttempt,
   onConvertCoins,
   onShowToast,
   onTaskSubmitted,
@@ -67,19 +69,25 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
       return;
     }
 
-    if (val === problem.answer) {
-      submissionLockRef.current = true;
-      setIsProcessingReward(true);
+    const isCorrect = val === problem.answer;
+    submissionLockRef.current = true;
+    setIsProcessingReward(true);
 
-      try {
-        const credited = await onWinMathCoins(20);
+    try {
+      const allowed = onRecordAttempt
+        ? await onRecordAttempt(isCorrect, isCorrect ? 20 : 0)
+        : isCorrect
+          ? await onWinMathCoins(20)
+          : true;
 
-        if (!isMountedRef.current) return;
-        if (credited === false) {
-          setFeedback({ type: 'error', text: limitReachedMessage });
-          return;
-        }
+      if (!isMountedRef.current) return;
+      if (allowed === false) {
+        playSound('error');
+        setFeedback({ type: 'error', text: limitReachedMessage });
+        return;
+      }
 
+      if (isCorrect) {
         playSound('coin');
         setSolvedInSession(prev => prev + 1);
         setFeedback({
@@ -89,27 +97,24 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
             : 'Correct! +20 Coins added to your Coin Wallet!'
         });
         onShowToast(isBn ? '+২০ কয়েন যোগ হয়েছে!' : '+20 Coins earned!');
-        setProblem(prev => generateAdditionProblem(prev.id));
-        setUserAnswer('');
-        onTaskSubmitted?.();
-      } finally {
-        submissionLockRef.current = false;
-        if (isMountedRef.current) {
-          setIsProcessingReward(false);
-        }
+      } else {
+        // WRONG ANSWER PENALTY: Count attempt toward daily limit, skip to a brand new problem without coins
+        playSound('error');
+        setFeedback({
+          type: 'error',
+          text: isBn
+            ? 'ভুল উত্তর! একই অংক পুনরায় করার সুযোগ নেই — নতুন অংক দেওয়া হয়েছে।'
+            : 'Wrong answer! Penalty: skipped immediately to a brand new addition problem.'
+        });
       }
-    } else {
-      // WRONG ANSWER PENALTY: Do NOT allow retry on the same problem — immediately skip to a brand new addition problem!
-      playSound('error');
       setProblem(prev => generateAdditionProblem(prev.id));
       setUserAnswer('');
-      setFeedback({
-        type: 'error',
-        text: isBn
-          ? 'ভুল উত্তর! একই অংক পুনরায় করার সুযোগ নেই — নতুন অংক দেওয়া হয়েছে।'
-          : 'Wrong answer! Penalty: skipped immediately to a brand new addition problem.'
-      });
       onTaskSubmitted?.();
+    } finally {
+      submissionLockRef.current = false;
+      if (isMountedRef.current) {
+        setIsProcessingReward(false);
+      }
     }
   };
 

@@ -10,6 +10,7 @@ interface QuizJobModalProps {
   coins: number;
   balance: number;
   onWinQuizCoins: (coinsWon: number) => Promise<boolean | void> | boolean | void;
+  onRecordAttempt?: (isCorrect: boolean, coinsWon: number) => Promise<boolean | void> | boolean | void;
   onConvertCoins: () => Promise<void> | void;
   onShowToast: (msg: string) => void;
   onTaskSubmitted?: () => void;
@@ -30,6 +31,7 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
   coins,
   balance,
   onWinQuizCoins,
+  onRecordAttempt,
   onConvertCoins,
   onShowToast,
   onTaskSubmitted,
@@ -137,20 +139,26 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
 
     const rewardCoins = currentQuestion.reward || 20;
     const completedQuestionId = currentQuestion.id;
+    const isCorrect = idx === currentQuestion.correctIndex;
 
-    if (idx === currentQuestion.correctIndex) {
-      submissionLockRef.current = true;
-      setIsProcessingReward(true);
+    submissionLockRef.current = true;
+    setIsProcessingReward(true);
 
-      try {
-        const credited = await onWinQuizCoins(rewardCoins);
+    try {
+      const allowed = onRecordAttempt
+        ? await onRecordAttempt(isCorrect, isCorrect ? rewardCoins : 0)
+        : isCorrect
+          ? await onWinQuizCoins(rewardCoins)
+          : true;
 
-        if (!isMountedRef.current) return;
-        if (credited === false) {
-          setFeedback({ type: 'error', text: limitReachedMessage });
-          return;
-        }
+      if (!isMountedRef.current) return;
+      if (allowed === false) {
+        playSound('error');
+        setFeedback({ type: 'error', text: limitReachedMessage });
+        return;
+      }
 
+      if (isCorrect) {
         playSound('coin');
         setSolvedCount(prev => prev + 1);
         setFeedback({
@@ -160,25 +168,23 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
             : `Correct! +${rewardCoins} Coins added to your Coin Wallet!`
         });
         onShowToast(isBn ? `+${rewardCoins} কয়েন যোগ হয়েছে!` : `+${rewardCoins} Coins earned!`);
-        advanceToNextQuestion(completedQuestionId);
-        onTaskSubmitted?.();
-      } finally {
-        submissionLockRef.current = false;
-        if (isMountedRef.current) {
-          setIsProcessingReward(false);
-        }
+      } else {
+        // WRONG ANSWER PENALTY: Count attempt toward daily limit, skip to next fetched question without coins
+        playSound('error');
+        setFeedback({
+          type: 'error',
+          text: isBn
+            ? 'ভুল উত্তর! একই প্রশ্ন পুনরায় করার সুযোগ নেই — পরবর্তী নতুন প্রশ্ন লোড হয়েছে।'
+            : 'Wrong answer! Penalty: skipped immediately to a new question.'
+        });
       }
-    } else {
-      // WRONG ANSWER PENALTY: Do NOT allow retry on the same question — immediately skip to the next fetched question!
-      playSound('error');
       advanceToNextQuestion(completedQuestionId);
-      setFeedback({
-        type: 'error',
-        text: isBn
-          ? 'ভুল উত্তর! একই প্রশ্ন পুনরায় করার সুযোগ নেই — পরবর্তী নতুন প্রশ্ন লোড হয়েছে।'
-          : 'Wrong answer! Penalty: skipped immediately to a new question.'
-      });
       onTaskSubmitted?.();
+    } finally {
+      submissionLockRef.current = false;
+      if (isMountedRef.current) {
+        setIsProcessingReward(false);
+      }
     }
   };
 

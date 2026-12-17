@@ -901,7 +901,24 @@ function getSlotCandidate(
 export function resolveTaskSubmissionAdUnit(adsConfig: AdsConfig): ResolvedTaskAdUnit | null {
   if (!adsConfig.adsEnabled) return null;
   const targetSlot: TaskAdSlotKey = adsConfig.taskAdSlot || 'banner300x250';
-  return getSlotCandidate(adsConfig, targetSlot);
+  const primary = getSlotCandidate(adsConfig, targetSlot);
+  if (primary) return primary;
+
+  const fallbackOrder: TaskAdSlotKey[] = [
+    'banner300x250',
+    'nativeBanner',
+    'banner320x50',
+    'banner468x60',
+    'banner728x90',
+    'banner160x300',
+    'banner160x600'
+  ];
+  for (const slot of fallbackOrder) {
+    if (slot === targetSlot) continue;
+    const candidate = getSlotCandidate(adsConfig, slot);
+    if (candidate) return candidate;
+  }
+  return null;
 }
 
 interface TaskSubmissionAdModalProps {
@@ -984,6 +1001,15 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
 
     const collapseAndClose = () => {
       if (hasContentRef.current) return;
+      if (currentAdIndex < totalCount && unit) {
+        hasContentRef.current = false;
+        setCurrentAdIndex(prev => prev + 1);
+        setOpenInstance(n => n + 1);
+        setPhase('loading');
+        setFrameHeight(unit.initialHeight);
+        setSecondsLeft(2);
+        return;
+      }
       setPhase('collapsing');
       closeTimer = setTimeout(() => {
         setPhase('hidden');
@@ -1046,7 +1072,7 @@ const TaskSubmissionAdModalInner: React.FC<TaskSubmissionAdModalProps> = ({
       clearTimeout(fallbackTimer);
       if (closeTimer) clearTimeout(closeTimer);
     };
-  }, [isOpen, unit, frameId, onClose]);
+  }, [isOpen, unit, frameId, onClose, currentAdIndex, totalCount]);
 
   if (!isOpen || !unit || phase === 'hidden') {
     return null;

@@ -1118,7 +1118,8 @@ function assertFinitePositive(val: unknown, min: number, max: number, label: str
 export async function incrementFirestoreUserCoins(
   uid: string,
   source: 'math' | 'quiz' | 'captcha' = 'math',
-  todayKey: string = getTodayLocalDateKey()
+  todayKey: string = getTodayLocalDateKey(),
+  isCorrect = true
 ): Promise<DailyTaskCounters> {
   const fbUser = auth.currentUser;
   if (!fbUser) {
@@ -1181,29 +1182,34 @@ export async function incrementFirestoreUserCoins(
         captcha: source === 'captcha' ? currentCounters.captcha + 1 : currentCounters.captcha
       };
 
+      const nextCoins = isCorrect ? currCoins + 20 : currCoins;
+
       transaction.update(userRef, {
-        coins: currCoins + 20,
+        coins: nextCoins,
         dailyTaskDate: safeTodayKey,
         dailyMathCount: nextCounters.math,
         dailyQuizCount: nextCounters.quiz,
         dailyCaptchaCount: nextCounters.captcha,
         updatedAt: serverTimestamp()
       });
-      transaction.set(txRef, {
-        id: txId,
-        userId: safeUid,
-        type: 'coin_reward',
-        title: truncateStr(taskTitle, 240),
-        amount: 20,
-        date: truncateStr(
-          'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
-          80,
-          'আজ'
-        ),
-        status: 'completed',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
+
+      if (isCorrect) {
+        transaction.set(txRef, {
+          id: txId,
+          userId: safeUid,
+          type: 'coin_reward',
+          title: truncateStr(taskTitle, 240),
+          amount: 20,
+          date: truncateStr(
+            'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
+            80,
+            'আজ'
+          ),
+          status: 'completed',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      }
 
       return nextCounters;
     });
@@ -3287,7 +3293,7 @@ function sanitizeVisibleBoxes(raw: unknown): AdBoxKey[] {
 }
 
 function sanitizeTaskAdInterval(raw: unknown): 2 | 3 {
-  return raw === 3 ? 3 : 2;
+  return Number(raw) === 3 ? 3 : 2;
 }
 
 function sanitizeTaskAdSlot(raw: unknown): TaskAdSlotKey {
@@ -3298,7 +3304,8 @@ function sanitizeTaskAdSlot(raw: unknown): TaskAdSlotKey {
 }
 
 function sanitizeQuizAdInterval(raw: unknown): 1 | 2 | 3 {
-  return raw === 2 ? 2 : raw === 3 ? 3 : 1;
+  const num = Number(raw);
+  return num === 2 ? 2 : num === 3 ? 3 : 1;
 }
 
 function sanitizeQuizAdCount(raw: unknown): number {

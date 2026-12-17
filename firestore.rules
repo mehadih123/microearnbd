@@ -626,12 +626,12 @@ service cloud.firestore {
             'isBlocked', 'blockReason', 'blockedAt', 'updatedAt'
           ]))
           ||
-          // Action 2: Owner Task Coin Reward (+20 coins per Math / Quiz / Captcha, max 50/day each)
+          // Action 2: Owner Task Attempt & Coin Reward (+20 coins on correct, +0 coins on wrong; max 50 attempts/day each)
           (isOwner(userId) && existing().isBlocked == false
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'coins', 'dailyTaskDate', 'dailyMathCount', 'dailyQuizCount', 'dailyCaptchaCount', 'updatedAt'
             ])
-            && incoming().coins == existing().coins + 20
+            && (incoming().coins == existing().coins + 20 || incoming().coins == existing().coins)
             && 'dailyTaskDate' in incoming()
             && 'dailyMathCount' in incoming()
             && 'dailyQuizCount' in incoming()

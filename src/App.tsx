@@ -248,6 +248,55 @@ export default function App() {
   const initialReferralCheckedRef = useRef<boolean>(false);
 
   const hasOpenedEntryPopupRef = useRef<boolean>(false);
+  const adsConfigRef = useRef<AdsConfig>(adsConfig);
+  adsConfigRef.current = adsConfig;
+
+  // Distinguish normal page refresh (F5/Reload -> keep logged in) from genuine leave/back-forward exit
+  const shouldLogoutOnBootRef = useRef<boolean | null>(null);
+  if (shouldLogoutOnBootRef.current === null && typeof window !== 'undefined') {
+    let shouldLogout = false;
+    try {
+      const rawExitedAt = sessionStorage.getItem(EXIT_LOGOUT_FLAG_KEY);
+      sessionStorage.removeItem(EXIT_LOGOUT_FLAG_KEY);
+      if (rawExitedAt) {
+        const navEntry = performance.getEntriesByType('navigation')[0] as
+          | PerformanceNavigationTiming
+          | undefined;
+        const legacyNavType = (
+          performance as Performance & { navigation?: { type?: number } }
+        ).navigation?.type;
+        const navType =
+          navEntry?.type ??
+          (legacyNavType === 1
+            ? 'reload'
+            : legacyNavType === 2
+              ? 'back_forward'
+              : 'navigate');
+
+        if (navType === 'reload') {
+          shouldLogout = false;
+        } else if (navType === 'back_forward') {
+          shouldLogout = true;
+        } else {
+          const leftAtMs = Number(rawExitedAt);
+          const elapsedSinceExit =
+            Number.isFinite(leftAtMs) && leftAtMs > 0 ? Date.now() - leftAtMs : Infinity;
+          let externalReferrer = false;
+          try {
+            if (document.referrer) {
+              externalReferrer = new URL(document.referrer).origin !== window.location.origin;
+            }
+          } catch {
+            externalReferrer = false;
+          }
+          shouldLogout = externalReferrer || elapsedSinceExit >= 8000;
+        }
+      }
+    } catch {
+      shouldLogout = false;
+    }
+    shouldLogoutOnBootRef.current = shouldLogout;
+  }
 
   // Daily 50-task limit counters (Math, Quiz, Captcha) with midnight 12:00 AM auto-reset
   const [todayDateKey, setTodayDateKey] = useState<string>(() => getTodayLocalDateKey());
@@ -297,25 +346,26 @@ export default function App() {
     dailyTaskCountersRef.current = dailyTaskCounters;
   }, [dailyTaskCounters]);
 
-  // Automatic 12:00 AM (Midnight) Daily Task Limit Reset + wake/focus check
+  const syncDateRollover = useCallback(() => {
+    const nowKey = getTodayLocalDateKey();
+    if (nowKey !== todayDateKeyRef.current || dailyTaskCountersRef.current.date !== nowKey) {
+      todayDateKeyRef.current = nowKey;
+      setTodayDateKey(nowKey);
+      const resetCounters: DailyTaskCounters = {
+        date: nowKey,
+        math: 0,
+        quiz: 0,
+        captcha: 0
+      };
+      dailyTaskCountersRef.current = resetCounters;
+      setDailyTaskCounters(resetCounters);
+      writeLocalDailyTaskCounters(resetCounters, auth.currentUser?.uid || 'guest');
+    }
+  }, []);
+
+  // Automatic 12:00 AM (Midnight) Daily Task Limit Reset + periodic/wake/focus check even if offline/away
   useEffect(() => {
     let midnightTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const syncDateRollover = () => {
-      const nowKey = getTodayLocalDateKey();
-      if (nowKey !== todayDateKeyRef.current) {
-        todayDateKeyRef.current = nowKey;
-        setTodayDateKey(nowKey);
-        const resetCounters: DailyTaskCounters = {
-          date: nowKey,
-          math: 0,
-          quiz: 0,
-          captcha: 0
-        };
-        setDailyTaskCounters(resetCounters);
-        writeLocalDailyTaskCounters(resetCounters, auth.currentUser?.uid || 'guest');
-      }
-    };
 
     const scheduleNextMidnight = () => {
       if (midnightTimer) clearTimeout(midnightTimer);
@@ -331,16 +381,19 @@ export default function App() {
       }
     };
 
+    syncDateRollover();
     scheduleNextMidnight();
+    const periodicRolloverCheck = setInterval(syncDateRollover, 30000);
     window.addEventListener('focus', syncDateRollover);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
       if (midnightTimer) clearTimeout(midnightTimer);
+      clearInterval(periodicRolloverCheck);
       window.removeEventListener('focus', syncDateRollover);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
-  }, []);
+  }, [syncDateRollover]);
 
   useEffect(() => {
     guestCoinsRef.current = guestCoins;
@@ -383,14 +436,15 @@ export default function App() {
       // Ignore sessionStorage restriction errors
     }
 
-    const interval = adsConfig.taskAdInterval === 3 ? 3 : 2;
-    const adUnit = resolveTaskSubmissionAdUnit(adsConfig);
+    const liveAdsConfig = adsConfigRef.current;
+    const interval = liveAdsConfig.taskAdInterval === 3 ? 3 : 2;
+    const adUnit = resolveTaskSubmissionAdUnit(liveAdsConfig);
     if (nextCount >= interval && nextCount % interval === 0 && adUnit) {
       setTaskAdModalSource('task');
       setTaskAdModalTotalCount(1);
       setTaskAdModalOpen(true);
     }
-  }, [adsConfig]);
+  }, []);
 
   const handleQuizSubmitted = useCallback(() => {
     const nextCount = quizSubmissionCountRef.current + 1;
@@ -402,16 +456,17 @@ export default function App() {
       // Ignore sessionStorage restriction errors
     }
 
+    const liveAdsConfig = adsConfigRef.current;
     const interval =
-      adsConfig.quizAdInterval === 2 ? 2 : adsConfig.quizAdInterval === 3 ? 3 : 1;
-    const quizCount = Math.max(0, Math.min(20, Math.floor(adsConfig.quizAdCount ?? 1)));
-    const adUnit = resolveTaskSubmissionAdUnit(adsConfig);
+      liveAdsConfig.quizAdInterval === 2 ? 2 : liveAdsConfig.quizAdInterval === 3 ? 3 : 1;
+    const quizCount = Math.max(0, Math.min(20, Math.floor(liveAdsConfig.quizAdCount ?? 1)));
+    const adUnit = resolveTaskSubmissionAdUnit(liveAdsConfig);
     if (quizCount > 0 && nextCount >= interval && nextCount % interval === 0 && adUnit) {
       setTaskAdModalSource('quiz');
       setTaskAdModalTotalCount(quizCount);
       setTaskAdModalOpen(true);
     }
-  }, [adsConfig]);
+  }, []);
 
   // Capture referral code from URL (?ref=USER_ID or #ref=USER_ID) strictly for new registration attribution.
   // Never triggers auto-login, session restore, or cross-account switching.
@@ -437,59 +492,85 @@ export default function App() {
     };
   }, []);
 
-  // Auto-Logout when leaving/exiting the site (pagehide / beforeunload) WITHOUT touching Firestore balances/coins
-  // and WITHOUT triggering on external target="_blank" social/job links or modal interactions.
+  // Auto-Logout when leaving/exiting the site (tab close via browserSessionPersistence, back/forward exit,
+  // bfcache leave, or extended background absence), while KEEPING the user logged in on page refresh (F5/Reload).
   useEffect(() => {
-    const performExitSignOut = () => {
+    let hiddenAtMs: number | null = null;
+    const EXTENDED_LEAVE_MS = 15 * 60 * 1000;
+
+    const markPotentialExit = () => {
       if (!auth.currentUser) return;
       try {
-        sessionStorage.setItem(EXIT_LOGOUT_FLAG_KEY, '1');
+        sessionStorage.setItem(EXIT_LOGOUT_FLAG_KEY, String(Date.now()));
       } catch {
         // Ignore sessionStorage restrictions
       }
+    };
+
+    const forceCleanExitLogout = () => {
+      try {
+        sessionStorage.removeItem(EXIT_LOGOUT_FLAG_KEY);
+      } catch {
+        // Ignore
+      }
+      setAdminDeviceToken(null);
+      setAdminDashboardModalOpen(false);
+      setSecretAdminModalOpen(false);
+      setCurrentUser(null);
+      setBalance(0);
+      setPendingEscrowBalance(0);
+      setCoins(guestCoinsRef.current);
       void signOut(auth).catch(() => {});
     };
 
     const handlePageHide = () => {
-      performExitSignOut();
+      markPotentialExit();
     };
 
     const handleBeforeUnload = () => {
-      performExitSignOut();
+      markPotentialExit();
     };
 
     const handlePageShow = (event: PageTransitionEvent) => {
       let exitedBefore = false;
       try {
-        exitedBefore = sessionStorage.getItem(EXIT_LOGOUT_FLAG_KEY) === '1';
+        exitedBefore = Boolean(sessionStorage.getItem(EXIT_LOGOUT_FLAG_KEY));
+        sessionStorage.removeItem(EXIT_LOGOUT_FLAG_KEY);
       } catch {
         exitedBefore = false;
       }
       if (event.persisted && (exitedBefore || !auth.currentUser)) {
-        try {
-          sessionStorage.removeItem(EXIT_LOGOUT_FLAG_KEY);
-        } catch {
-          // Ignore
+        forceCleanExitLogout();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        if (auth.currentUser) {
+          hiddenAtMs = Date.now();
         }
-        setAdminDeviceToken(null);
-        setAdminDashboardModalOpen(false);
-        setSecretAdminModalOpen(false);
-        setCurrentUser(null);
-        setBalance(0);
-        setPendingEscrowBalance(0);
-        setCoins(guestCoinsRef.current);
-        void signOut(auth).catch(() => {});
+      } else if (document.visibilityState === 'visible') {
+        if (
+          auth.currentUser &&
+          hiddenAtMs !== null &&
+          Date.now() - hiddenAtMs >= EXTENDED_LEAVE_MS
+        ) {
+          forceCleanExitLogout();
+        }
+        hiddenAtMs = null;
       }
     };
 
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('beforeunload', handleBeforeUnload);
     window.addEventListener('pageshow', handlePageShow);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('pageshow', handlePageShow);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
@@ -687,18 +768,11 @@ export default function App() {
       await authPersistenceReady;
       if (isDisposed) return;
 
-      // Clear any leftover exited session when returning to the site
-      let exitedSession = false;
-      try {
-        exitedSession = sessionStorage.getItem(EXIT_LOGOUT_FLAG_KEY) === '1';
-        if (exitedSession) {
-          sessionStorage.removeItem(EXIT_LOGOUT_FLAG_KEY);
-        }
-      } catch {
-        exitedSession = false;
-      }
-
+      // Sign out ONLY when the user genuinely left the site earlier (back_forward / external leave),
+      // while preserving active session across normal page refresh (F5 / Reload).
+      const exitedSession = Boolean(shouldLogoutOnBootRef.current);
       if (exitedSession) {
+        shouldLogoutOnBootRef.current = false;
         setCurrentUser(null);
         setBalance(0);
         setPendingEscrowBalance(0);
@@ -1482,6 +1556,7 @@ export default function App() {
 
   const handleSaveAdsConfig = async (nextConfig: AdsConfig) => {
     const saved = await saveAdsConfigToFirestore(nextConfig);
+    adsConfigRef.current = saved;
     setAdsConfig(saved);
     showToast(
       language === 'bn'
@@ -1917,9 +1992,25 @@ export default function App() {
       : `Today's limit of ${DAILY_TASK_LIMIT} Captchas reached! Resets at 12:00 AM midnight.`;
   };
 
+  const openMathModal = () => {
+    syncDateRollover();
+    setMathModalOpen(true);
+  };
+
+  const openQuizModal = () => {
+    syncDateRollover();
+    setQuizModalOpen(true);
+  };
+
+  const openCaptchaModal = () => {
+    syncDateRollover();
+    setCaptchaModalOpen(true);
+  };
+
   const awardTaskCoins = async (
     coinsWon: number,
-    source: DailyTaskSource = 'math'
+    source: DailyTaskSource = 'math',
+    isCorrect = true
   ): Promise<boolean> => {
     if (taskAwardLockRef.current) return false;
 
@@ -1945,6 +2036,7 @@ export default function App() {
     }
 
     if (liveCounters[source] >= DAILY_TASK_LIMIT) {
+      dailyTaskCountersRef.current = liveCounters;
       setDailyTaskCounters(liveCounters);
       writeLocalDailyTaskCounters(liveCounters, storageKey);
       playSound('error');
@@ -1952,7 +2044,7 @@ export default function App() {
       return false;
     }
 
-    const safeAmount = coinsWon > 0 ? coinsWon : 20;
+    const safeAmount = isCorrect ? (coinsWon > 0 ? coinsWon : 20) : 0;
     taskAwardLockRef.current = true;
     try {
       if (auth.currentUser && currentUser) {
@@ -1960,7 +2052,8 @@ export default function App() {
           const nextCounters = await incrementFirestoreUserCoins(
             auth.currentUser.uid,
             source,
-            nowKey
+            nowKey,
+            isCorrect
           );
           dailyTaskCountersRef.current = nextCounters;
           setDailyTaskCounters(nextCounters);
@@ -1994,8 +2087,10 @@ export default function App() {
         dailyTaskCountersRef.current = nextCounters;
         setDailyTaskCounters(nextCounters);
         writeLocalDailyTaskCounters(nextCounters, 'guest');
-        setGuestCoins(prev => prev + safeAmount);
-        setCoins(prev => prev + safeAmount);
+        if (isCorrect && safeAmount > 0) {
+          setGuestCoins(prev => prev + safeAmount);
+          setCoins(prev => prev + safeAmount);
+        }
         return true;
       }
     } finally {
@@ -2147,9 +2242,9 @@ export default function App() {
         pendingEscrowBalance={pendingEscrowBalance}
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
-        onOpenMathTask={() => setMathModalOpen(true)}
-        onOpenQuizJob={() => setQuizModalOpen(true)}
-        onOpenCaptcha={() => setCaptchaModalOpen(true)}
+        onOpenMathTask={openMathModal}
+        onOpenQuizJob={openQuizModal}
+        onOpenCaptcha={openCaptchaModal}
         onOpenWallet={() => {
           if (!currentUser) {
             setAuthModalMode('login');
@@ -2186,9 +2281,9 @@ export default function App() {
             onOpenCreateJob={() => setCreateJobModalOpen(true)}
             onOpenRules={() => setRulesModalOpen(true)}
             onSelectTab={handleSelectTab}
-            onOpenMathTask={() => setMathModalOpen(true)}
-            onOpenQuizJob={() => setQuizModalOpen(true)}
-            onOpenCaptcha={() => setCaptchaModalOpen(true)}
+            onOpenMathTask={openMathModal}
+            onOpenQuizJob={openQuizModal}
+            onOpenCaptcha={openCaptchaModal}
             onOpenWallet={() => setWalletModalOpen(true)}
             onOpenSpinWin={() => setSpinModalOpen(true)}
             language={language}
@@ -2302,9 +2397,9 @@ export default function App() {
         }}
         isAuthorizedAdmin={isAuthorizedAdminEmail}
         onOpenPolicyPage={page => setPolicyModalPage(page)}
-        onOpenMathTask={() => setMathModalOpen(true)}
-        onOpenQuizJob={() => setQuizModalOpen(true)}
-        onOpenCaptcha={() => setCaptchaModalOpen(true)}
+        onOpenMathTask={openMathModal}
+        onOpenQuizJob={openQuizModal}
+        onOpenCaptcha={openCaptchaModal}
         onSelectTab={handleSelectTab}
         language={language}
         isAuthenticated={Boolean(currentUser)}
@@ -2321,9 +2416,9 @@ export default function App() {
           pendingEscrowBalance={pendingEscrowBalance}
           activeTab={activeTab}
           onSelectTab={handleSelectTab}
-          onOpenMathTask={() => setMathModalOpen(true)}
-          onOpenQuizJob={() => setQuizModalOpen(true)}
-          onOpenCaptcha={() => setCaptchaModalOpen(true)}
+          onOpenMathTask={openMathModal}
+          onOpenQuizJob={openQuizModal}
+          onOpenCaptcha={openCaptchaModal}
           onConvertCoins={handleConvertCoins}
           onOpenWallet={() => {
             if (!currentUser) {
@@ -2369,7 +2464,8 @@ export default function App() {
           }}
           coins={coins}
           balance={balance}
-          onWinMathCoins={coinsWon => awardTaskCoins(coinsWon, 'math')}
+          onWinMathCoins={coinsWon => awardTaskCoins(coinsWon, 'math', true)}
+          onRecordAttempt={(isCorrect, coinsWon) => awardTaskCoins(coinsWon, 'math', isCorrect)}
           onConvertCoins={handleConvertCoins}
           onShowToast={showToast}
           onTaskSubmitted={handleTaskSubmitted}
@@ -2389,7 +2485,8 @@ export default function App() {
           }}
           coins={coins}
           balance={balance}
-          onWinQuizCoins={coinsWon => awardTaskCoins(coinsWon, 'quiz')}
+          onWinQuizCoins={coinsWon => awardTaskCoins(coinsWon, 'quiz', true)}
+          onRecordAttempt={(isCorrect, coinsWon) => awardTaskCoins(coinsWon, 'quiz', isCorrect)}
           onConvertCoins={handleConvertCoins}
           onShowToast={showToast}
           onTaskSubmitted={handleQuizSubmitted}
@@ -2414,7 +2511,8 @@ export default function App() {
           }}
           coins={coins}
           balance={balance}
-          onWinCaptchaCoins={coinsWon => awardTaskCoins(coinsWon, 'captcha')}
+          onWinCaptchaCoins={coinsWon => awardTaskCoins(coinsWon, 'captcha', true)}
+          onRecordAttempt={(isCorrect, coinsWon) => awardTaskCoins(coinsWon, 'captcha', isCorrect)}
           onConvertCoins={handleConvertCoins}
           onShowToast={showToast}
           onTaskSubmitted={handleTaskSubmitted}

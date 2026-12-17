@@ -277,13 +277,15 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const [isApplyingRule, setIsApplyingRule] = useState<boolean>(false);
   const [adsNotice, setAdsNotice] = useState<{ text: string; isError: boolean } | null>(null);
   const adsModalWasOpenRef = useRef<boolean>(false);
+  const hasEditedAdsDraftsRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!isOpen) {
       adsModalWasOpenRef.current = false;
+      hasEditedAdsDraftsRef.current = false;
       return;
     }
-    if (adsModalWasOpenRef.current) {
+    if (adsModalWasOpenRef.current && hasEditedAdsDraftsRef.current) {
       return;
     }
     adsModalWasOpenRef.current = true;
@@ -336,31 +338,34 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     setQuizAdCountInput(String(resolvedQuizCount));
   }, [isOpen, adsConfig]);
 
-  const handleSaveAdsSettings = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    setAdsNotice(null);
+  const parseDraftQuizCount = (): number => {
+    const parsed = Math.floor(Number(quizAdCountInput));
+    return quizAdCountInput.trim() !== '' && Number.isFinite(parsed)
+      ? Math.max(0, Math.min(20, parsed))
+      : Math.max(0, Math.min(20, Math.floor(Number(quizAdCountDraft) || 0)));
+  };
 
+  const buildAdsConfigFromDrafts = (
+    overrides?: Partial<Pick<AdsConfig, 'taskAdInterval' | 'taskAdSlot' | 'quizAdInterval' | 'quizAdCount'>>
+  ): AdsConfig => {
     const trimmedUrl = smartLinkUrlDraft.trim();
-    if (trimmedUrl && !sanitizeExternalHttpUrl(trimmedUrl)) {
-      playSound('error');
-      setAdsNotice({
-        text: 'সঠিক Smart Link URL দিন (অবশ্যই https:// বা http:// দিয়ে শুরু হতে হবে)। / Please enter a valid Smart Link URL starting with http:// or https://.',
-        isError: true
-      });
-      return;
-    }
-
+    const validOrExistingUrl =
+      trimmedUrl && sanitizeExternalHttpUrl(trimmedUrl)
+        ? trimmedUrl
+        : adsConfig.smartLinkUrl || '';
     const trimmed300x250 = banner300x250CodeDraft.trim();
-    const parsedQuizCount = Math.floor(Number(quizAdCountInput));
-    const safeQuizCount =
-      quizAdCountInput.trim() !== '' && Number.isFinite(parsedQuizCount)
-        ? Math.max(0, Math.min(20, parsedQuizCount))
-        : Math.max(0, Math.min(20, Math.floor(Number(quizAdCountDraft) || 0)));
+    const nextTaskInterval: 2 | 3 = overrides?.taskAdInterval ?? taskAdIntervalDraft;
+    const nextTaskSlot: TaskAdSlotKey = overrides?.taskAdSlot ?? taskAdSlotDraft;
+    const nextQuizInterval: 1 | 2 | 3 = overrides?.quizAdInterval ?? quizAdIntervalDraft;
+    const nextQuizCount =
+      typeof overrides?.quizAdCount === 'number'
+        ? Math.max(0, Math.min(20, Math.floor(overrides.quizAdCount)))
+        : parseDraftQuizCount();
 
-    const nextConfig: AdsConfig = {
+    return {
       adsEnabled: adsEnabledDraft,
       smartLinkEnabled: smartLinkEnabledDraft,
-      smartLinkUrl: trimmedUrl,
+      smartLinkUrl: validOrExistingUrl,
       bannerEnabled: banner300x250EnabledDraft,
       bannerCode: trimmed300x250,
       banner300x250Enabled: banner300x250EnabledDraft,
@@ -382,11 +387,29 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       popunderEnabled: popunderEnabledDraft,
       popunderCode: popunderCodeDraft.trim(),
       visibleBoxes: visibleBoxesDraft,
-      taskAdInterval: taskAdIntervalDraft,
-      taskAdSlot: taskAdSlotDraft,
-      quizAdInterval: quizAdIntervalDraft,
-      quizAdCount: safeQuizCount
+      taskAdInterval: nextTaskInterval,
+      taskAdSlot: nextTaskSlot,
+      quizAdInterval: nextQuizInterval,
+      quizAdCount: nextQuizCount
     };
+  };
+
+  const handleSaveAdsSettings = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setAdsNotice(null);
+
+    const trimmedUrl = smartLinkUrlDraft.trim();
+    if (trimmedUrl && !sanitizeExternalHttpUrl(trimmedUrl)) {
+      playSound('error');
+      setAdsNotice({
+        text: 'সঠিক Smart Link URL দিন (অবশ্যই https:// বা http:// দিয়ে শুরু হতে হবে)। / Please enter a valid Smart Link URL starting with http:// or https://.',
+        isError: true
+      });
+      return;
+    }
+
+    const nextConfig = buildAdsConfigFromDrafts();
+    const safeQuizCount = nextConfig.quizAdCount ?? 1;
 
     setIsSavingAds(true);
     try {
@@ -395,6 +418,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       } else {
         await saveAdsConfigToFirestore(nextConfig);
       }
+      hasEditedAdsDraftsRef.current = false;
       setQuizAdCountDraft(safeQuizCount);
       setQuizAdCountInput(String(safeQuizCount));
       playSound('success');
@@ -418,27 +442,18 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const applyAdRuleLive = async (
     overrides: Partial<Pick<AdsConfig, 'taskAdInterval' | 'taskAdSlot' | 'quizAdInterval' | 'quizAdCount'>>
   ) => {
-    const nextTaskInterval: 2 | 3 = overrides.taskAdInterval ?? taskAdIntervalDraft;
-    const nextTaskSlot: TaskAdSlotKey = overrides.taskAdSlot ?? taskAdSlotDraft;
-    const nextQuizInterval: 1 | 2 | 3 = overrides.quizAdInterval ?? quizAdIntervalDraft;
-    const nextQuizCount =
-      typeof overrides.quizAdCount === 'number'
-        ? Math.max(0, Math.min(20, Math.floor(overrides.quizAdCount)))
-        : quizAdCountDraft;
+    const liveMergedConfig = buildAdsConfigFromDrafts(overrides);
+    const nextTaskInterval: 2 | 3 = liveMergedConfig.taskAdInterval === 3 ? 3 : 2;
+    const nextTaskSlot: TaskAdSlotKey = liveMergedConfig.taskAdSlot || 'banner300x250';
+    const nextQuizInterval: 1 | 2 | 3 =
+      liveMergedConfig.quizAdInterval === 2 ? 2 : liveMergedConfig.quizAdInterval === 3 ? 3 : 1;
+    const nextQuizCount = liveMergedConfig.quizAdCount ?? 1;
 
     setTaskAdIntervalDraft(nextTaskInterval);
     setTaskAdSlotDraft(nextTaskSlot);
     setQuizAdIntervalDraft(nextQuizInterval);
     setQuizAdCountDraft(nextQuizCount);
     setQuizAdCountInput(String(nextQuizCount));
-
-    const liveMergedConfig: AdsConfig = {
-      ...adsConfig,
-      taskAdInterval: nextTaskInterval,
-      taskAdSlot: nextTaskSlot,
-      quizAdInterval: nextQuizInterval,
-      quizAdCount: nextQuizCount
-    };
 
     setIsApplyingRule(true);
     setAdsNotice(null);
@@ -448,9 +463,12 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       } else {
         await saveAdsConfigToFirestore(liveMergedConfig);
       }
+      hasEditedAdsDraftsRef.current = false;
       playSound('success');
       setAdsNotice({
-        text: `লাইভ আপডেট সম্পন্ন! কুইজ রুল: প্রতি ${nextQuizInterval} বার পর পর ${nextQuizCount}টি অ্যাড।`,
+        text: !liveMergedConfig.adsEnabled && nextQuizCount > 0
+          ? `লাইভ আপডেট হয়েছে (প্রতি ${nextQuizInterval} বার পর ${nextQuizCount}টি অ্যাড) — তবে অ্যাড দেখাতে উপরের "সব অ্যাড চালু" (GLOBAL ON) চালু করুন।`
+          : `লাইভ আপডেট সম্পন্ন! কুইজ রুল: প্রতি ${nextQuizInterval} বার পর পর ${nextQuizCount === 0 ? 'বন্ধ (0)' : `${nextQuizCount}টি অ্যাড`}।`,
         isError: false
       });
     } catch (err: unknown) {
@@ -5377,6 +5395,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                   aria-checked={adsEnabledDraft}
                   onClick={() => {
                     playSound('click');
+                    hasEditedAdsDraftsRef.current = true;
                     setAdsEnabledDraft(prev => !prev);
                     setAdsNotice(null);
                   }}
@@ -5535,6 +5554,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                           value={quizAdCountInput}
                           onChange={e => {
                             const raw = e.target.value;
+                            hasEditedAdsDraftsRef.current = true;
                             setQuizAdCountInput(raw);
                             const parsed = Math.floor(Number(raw));
                             if (raw.trim() !== '' && Number.isFinite(parsed)) {

@@ -28,6 +28,10 @@ export interface UserAccount {
   availableSpins?: number;
   spinState?: 'idle' | 'pending';
   pendingSpinAtMs?: number;
+  dailyTaskDate?: string;
+  dailyMathCount?: number;
+  dailyQuizCount?: number;
+  dailyCaptchaCount?: number;
 }
 
 export interface Product {

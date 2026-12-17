@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { 
-  ArrowUpRight, 
   Bell, 
   Menu, 
   Globe, 
@@ -78,7 +77,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <img
               src="/logo.png"
               alt="MicroEarn"
-              className="h-9 w-[88px] min-[390px]:w-[104px] min-[400px]:h-10 min-[400px]:w-[116px] sm:w-[132px] rounded-xl object-cover object-center bg-[#131e2c] border border-slate-700/40 shadow-sm shrink-0"
+              className="h-9 w-[80px] min-[390px]:w-[96px] min-[400px]:h-10 min-[400px]:w-[108px] sm:w-[126px] rounded-xl object-cover object-center bg-[#131e2c] border border-slate-700/40 shadow-sm shrink-0"
             />
           </button>
 
@@ -152,25 +151,35 @@ export const Navbar: React.FC<NavbarProps> = ({
               )}
             </div>
 
-            {/* Balance & Cashout Box */}
+            {/* Balance & Escrow Balance Box */}
             {currentUser && (
-              <div className="flex items-center gap-1 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md p-1 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-sm shrink-0">
-                <div className="px-1">
-                  <div className="text-xs font-black text-emerald-600 dark:text-emerald-400 leading-tight whitespace-nowrap font-mono tabular-nums">
+              <div
+                className="flex items-center gap-1.5 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md px-2 py-1 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-sm shrink-0"
+                title={
+                  isBn
+                    ? `মূল ব্যালেন্স: ৳${balance.toFixed(2)} | এসক্রো ব্যালেন্স: ৳${pendingEscrowBalance.toFixed(2)}`
+                    : `Balance: ৳${balance.toFixed(2)} | Escrow Balance: ৳${pendingEscrowBalance.toFixed(2)}`
+                }
+              >
+                <div className="text-right">
+                  <div className="text-[9px] font-bold text-slate-500 dark:text-slate-400 leading-none whitespace-nowrap">
+                    {isBn ? 'ব্যালেন্স' : 'Balance'}
+                  </div>
+                  <div className="text-[11px] min-[400px]:text-xs font-black text-emerald-600 dark:text-emerald-400 leading-tight whitespace-nowrap font-mono tabular-nums mt-0.5">
                     ৳{balance.toFixed(2)}
                   </div>
                 </div>
 
-                <button
-                  onClick={() => {
-                    playSound('click');
-                    onOpenWallet();
-                  }}
-                  className="px-2 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-[11px] shadow-sm flex items-center gap-0.5 transition-all cursor-pointer shrink-0 whitespace-nowrap"
-                >
-                  <span>ক্যাশআউট</span>
-                  <ArrowUpRight className="w-3 h-3" />
-                </button>
+                <div className="w-px h-6 bg-slate-200 dark:bg-slate-700/80 shrink-0" aria-hidden="true" />
+
+                <div className="text-right">
+                  <div className="text-[9px] font-bold text-amber-600 dark:text-amber-400 leading-none whitespace-nowrap">
+                    {isBn ? 'এসক্রো ব্যালেন্স' : 'Escrow'}
+                  </div>
+                  <div className="text-[11px] min-[400px]:text-xs font-black text-amber-600 dark:text-amber-400 leading-tight whitespace-nowrap font-mono tabular-nums mt-0.5">
+                    ৳{pendingEscrowBalance.toFixed(2)}
+                  </div>
+                </div>
               </div>
             )}
 

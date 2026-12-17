@@ -9,7 +9,7 @@ interface QuizJobModalProps {
   onClose: () => void;
   coins: number;
   balance: number;
-  onWinQuizCoins: (coinsWon: number) => Promise<void> | void;
+  onWinQuizCoins: (coinsWon: number) => Promise<boolean | void> | boolean | void;
   onConvertCoins: () => Promise<void> | void;
   onShowToast: (msg: string) => void;
   onTaskSubmitted?: () => void;
@@ -20,6 +20,8 @@ interface QuizJobModalProps {
   onFetchQuestions?: () => Promise<void> | void;
   onConsumeQuestion?: (questionId: string) => void;
   apiEndpoint?: string;
+  dailyUsedCount?: number;
+  dailyLimit?: number;
 }
 
 export const QuizJobModal: React.FC<QuizJobModalProps> = ({
@@ -37,7 +39,9 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
   error: externalError,
   onFetchQuestions,
   onConsumeQuestion,
-  apiEndpoint
+  apiEndpoint,
+  dailyUsedCount = 0,
+  dailyLimit = 50
 }) => {
   const isBn = language === 'bn';
   const isExternallyManaged = Boolean(onFetchQuestions && externalQuestions !== undefined);
@@ -49,6 +53,11 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
   const [solvedCount, setSolvedCount] = useState(0);
   const [isProcessingReward, setIsProcessingReward] = useState(false);
   const isMountedRef = useRef(true);
+  const submissionLockRef = useRef(false);
+
+  const safeUsed = Math.max(0, Math.min(dailyLimit, Math.floor(dailyUsedCount)));
+  const remainingToday = Math.max(0, dailyLimit - safeUsed);
+  const isLimitReached = remainingToday <= 0;
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -112,19 +121,35 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
     }
   };
 
+  const limitReachedMessage = isBn
+    ? `আজকের ${dailyLimit}টি কুইজ সম্পন্ন হয়ে গেছে! রাত ১২:০০ টায় আবার শুরু হবে।`
+    : `Today's limit of ${dailyLimit} Quizzes reached! Resets at 12:00 AM midnight.`;
+
   const handleOptionSelect = async (idx: number) => {
-    if (!currentQuestion || isProcessingReward) return;
+    if (!currentQuestion || isProcessingReward || submissionLockRef.current) return;
+
+    if (isLimitReached) {
+      playSound('error');
+      setFeedback({ type: 'error', text: limitReachedMessage });
+      onShowToast(limitReachedMessage);
+      return;
+    }
 
     const rewardCoins = currentQuestion.reward || 20;
     const completedQuestionId = currentQuestion.id;
 
     if (idx === currentQuestion.correctIndex) {
+      submissionLockRef.current = true;
       setIsProcessingReward(true);
 
       try {
-        await onWinQuizCoins(rewardCoins);
+        const credited = await onWinQuizCoins(rewardCoins);
 
         if (!isMountedRef.current) return;
+        if (credited === false) {
+          setFeedback({ type: 'error', text: limitReachedMessage });
+          return;
+        }
 
         playSound('coin');
         setSolvedCount(prev => prev + 1);
@@ -138,6 +163,7 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
         advanceToNextQuestion(completedQuestionId);
         onTaskSubmitted?.();
       } finally {
+        submissionLockRef.current = false;
         if (isMountedRef.current) {
           setIsProcessingReward(false);
         }
@@ -263,9 +289,40 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
             </div>
           </div>
 
+          {/* Daily Task Limit Bar */}
+          <div
+            className={`px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-2 text-xs font-bold ${
+              isLimitReached
+                ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                : 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-300'
+            }`}
+          >
+            <span>
+              {isBn
+                ? `আজকের লিমিট: ${safeUsed} / ${dailyLimit} টি`
+                : `Daily Limit: ${safeUsed} / ${dailyLimit}`}
+            </span>
+            <span className="text-[11px] opacity-90">
+              {isLimitReached
+                ? isBn
+                  ? 'রাত ১২:০০ টায় রিসেট'
+                  : 'Resets at 12:00 AM'
+                : isBn
+                  ? `বাকি ${remainingToday}টি • ১২:০০ AM রিসেট`
+                  : `${remainingToday} left • 12 AM reset`}
+            </span>
+          </div>
+
           {/* Dynamic API Quiz Question Card */}
           <div className="p-5 sm:p-6 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-4">
-            {currentQuestion ? (
+            {isLimitReached ? (
+              <div className="py-6 px-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-center space-y-2">
+                <AlertCircle className="w-8 h-8 text-rose-500 mx-auto" />
+                <p className="text-sm font-black text-rose-700 dark:text-rose-300">
+                  {limitReachedMessage}
+                </p>
+              </div>
+            ) : currentQuestion ? (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
                   <div className="flex items-center gap-2">
@@ -290,9 +347,9 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
                     <button
                       key={`${currentQuestion.id}-${idx}`}
                       type="button"
-                      disabled={isProcessingReward}
+                      disabled={isProcessingReward || isLimitReached}
                       onClick={() => { void handleOptionSelect(idx); }}
-                      className="w-full text-left p-3.5 rounded-xl border-2 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/30 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200 transition-all cursor-pointer active:scale-[0.99] disabled:opacity-60 disabled:cursor-wait"
+                      className="w-full text-left p-3.5 rounded-xl border-2 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/30 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200 transition-all cursor-pointer active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       {idx + 1}. {option}
                     </button>

@@ -22,6 +22,7 @@ import {
 } from 'firebase/auth';
 import {
   auth,
+  authPersistenceReady,
   ensureFirestoreUserProfile,
   savePendingSignupProfile,
   clearPendingSignupProfile,
@@ -46,6 +47,7 @@ interface AuthModalProps {
   externalError?: string;
   onClearExternalError?: () => void;
   referralCode?: string;
+  onAuthFlowStart?: () => void;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -61,15 +63,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onSubmitBlockedComplaint,
   externalError = '',
   onClearExternalError,
-  referralCode = ''
+  referralCode = '',
+  onAuthFlowStart
 }) => {
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
 
   useEffect(() => {
+    if (!isOpen) return;
+    if (referralCode) {
+      setMode('signup');
+      setEmail('');
+      setPhone('');
+      setPassword('');
+      setName('');
+      setError('');
+      setInfoNotice('');
+      setIsForgotPassword(false);
+      return;
+    }
     if (initialMode) {
       setMode(initialMode);
     }
-  }, [initialMode, isOpen]);
+  }, [initialMode, isOpen, referralCode]);
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
@@ -200,8 +215,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     setIsLoading(true);
     playSound('coin');
+    onAuthFlowStart?.();
 
     try {
+      await authPersistenceReady;
       if (mode === 'signup') {
         const { emailTaken, phoneTaken } = await checkUniqueAccountAvailability(trimmedEmail, cleanPhone);
         if (emailTaken) {
@@ -760,10 +777,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </label>
                   <div className="relative">
                     <Mail className="w-5 h-5 absolute left-3.5 top-3.5 sm:top-4 text-slate-400" />
-                    <input
+                      <input
                       type="email"
                       required
                       maxLength={160}
+                      autoComplete={mode === 'signup' ? 'off' : 'email'}
                       placeholder="example@gmail.com"
                       value={email}
                       onChange={e => setEmail(e.target.value)}
@@ -797,6 +815,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       type="password"
                       required
                       minLength={6}
+                      autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                       placeholder="••••••••"
                       value={password}
                       onChange={e => setPassword(e.target.value)}

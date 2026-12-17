@@ -649,51 +649,86 @@ export const Hero: React.FC<HeroProps> = ({
               </div>
             </div>
 
-          </div>
+            {/* 9. Gift Code */}
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                setShowGiftModal(true);
+              }}
+              className="glass-card p-4 sm:p-5 rounded-2xl border border-amber-200/90 dark:border-amber-800/60 hover:border-amber-500 hover:shadow-lg transition-all duration-200 cursor-pointer group flex flex-col justify-between text-left w-full"
+            >
+              <div>
+                <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-md shadow-amber-500/20 group-hover:scale-110 transition-transform mb-3">
+                  <Gift className="w-5 h-5" />
+                </div>
+                <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white leading-snug">
+                  {isBn ? 'গিফট কোড' : 'Gift Code'}
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
+                  {isBn ? 'রিওয়ার্ড ও প্রোমো কোড রিডিম করুন' : 'Redeem promo & bonus codes'}
+                </p>
+              </div>
+              <div className="mt-3.5 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs sm:text-sm font-bold text-amber-600 dark:text-amber-400 w-full">
+                <span>{isBn ? 'কোড দিন' : 'Redeem'}</span>
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+              </div>
+            </button>
 
-          {/* COMPACT STANDARD-SIZED BUTTONS: GIFT CODE, HISTORY & FEEDBACK */}
-          <div className="pt-1 space-y-2.5">
-            <div className="grid grid-cols-2 gap-2.5">
-              {/* Button A: Gift Code */}
-              <button
-                type="button"
-                onClick={() => {
-                  playSound('click');
-                  setShowGiftModal(true);
-                }}
-                className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-950/60 border border-amber-300/80 dark:border-amber-700/60 text-amber-800 dark:text-amber-200 font-bold text-xs sm:text-sm transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm active:scale-[0.99]"
-              >
-                <Gift className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                <span className="truncate">{isBn ? 'গিফট কোড' : 'Gift Code'}</span>
-              </button>
+            {/* 10. History */}
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                setShowHistoryModal(true);
+              }}
+              className="glass-card p-4 sm:p-5 rounded-2xl border border-emerald-200/90 dark:border-emerald-800/60 hover:border-emerald-500 hover:shadow-lg transition-all duration-200 cursor-pointer group flex flex-col justify-between text-left w-full"
+            >
+              <div>
+                <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shadow-md shadow-emerald-500/20 group-hover:scale-110 transition-transform mb-3">
+                  <History className="w-5 h-5" />
+                </div>
+                <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white leading-snug">
+                  {isBn ? 'হিস্ট্রি' : 'History'}
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
+                  {isBn ? 'সকল কাজ ও আয়ের সম্পূর্ণ রেকর্ড' : 'All task & earning records'}
+                </p>
+              </div>
+              <div className="mt-3.5 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs sm:text-sm font-bold text-emerald-600 dark:text-emerald-400 w-full">
+                <span>{isBn ? 'হিস্ট্রি দেখুন' : 'View History'}</span>
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+              </div>
+            </button>
 
-              {/* Button B: History */}
-              <button
-                type="button"
-                onClick={() => {
-                  playSound('click');
-                  setShowHistoryModal(true);
-                }}
-                className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/60 border border-emerald-300/80 dark:border-emerald-700/60 text-emerald-800 dark:text-emerald-200 font-bold text-xs sm:text-sm transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm active:scale-[0.99]"
-              >
-                <History className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span className="truncate">{isBn ? 'হিস্ট্রি' : 'History'}</span>
-              </button>
-            </div>
-
-            {/* Button C: Complaints & Feedback */}
+            {/* 11. Feedback & Complaints */}
             <button
               type="button"
               onClick={() => {
                 playSound('click');
                 onSelectTab('support');
               }}
-              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-950/60 border border-blue-300/80 dark:border-blue-700/60 text-blue-800 dark:text-blue-200 font-bold text-xs sm:text-sm transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm active:scale-[0.99]"
+              className="col-span-2 glass-card p-4 sm:p-5 rounded-2xl border border-blue-200/90 dark:border-blue-800/60 hover:border-blue-500 hover:shadow-lg transition-all duration-200 cursor-pointer group flex flex-col justify-between text-left w-full"
             >
-              <MessageSquare className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-              <span className="truncate">{isBn ? 'মতামত ও অভিযোগ' : 'Feedback & Complaints'}</span>
-              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+              <div className="flex items-start gap-3.5">
+                <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-500 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-blue-500/20 group-hover:scale-110 transition-transform shrink-0">
+                  <MessageSquare className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white leading-snug">
+                    {isBn ? 'মতামত ও অভিযোগ' : 'Feedback & Complaints'}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                    {isBn ? 'আপনার পরামর্শ, সমস্যা বা সরাসরি সাপোর্টে বার্তা পাঠান' : 'Send feedback, issue reports, or direct support requests'}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-3.5 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs sm:text-sm font-bold text-blue-600 dark:text-blue-400 w-full">
+                <span>{isBn ? 'সাপোর্ট ও মতামত খুলুন' : 'Open Support & Feedback'}</span>
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+              </div>
             </button>
+
           </div>
 
           {/* POLICY-SAFE SPONSORED PARTNER SMART LINK (Renders ONLY when adsEnabled & smartLinkEnabled & URL valid) */}

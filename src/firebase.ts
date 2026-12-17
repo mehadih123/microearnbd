@@ -1,6 +1,8 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  setPersistence,
+  browserSessionPersistence,
   GoogleAuthProvider,
   User,
   deleteUser,
@@ -63,6 +65,12 @@ import {
   recordLastLocalSignupMs,
   sanitizeReferralIdentifier
 } from './utils/referralSecurity';
+import {
+  DAILY_TASK_LIMIT,
+  DailyTaskCounters,
+  getTodayLocalDateKey,
+  normalizeDailyCounters
+} from './utils/dailyTaskLimits';
 
 // Initialize Firebase App, Firestore (with provisioned named database ID & auto-detected transport), and Auth
 const app = initializeApp(firebaseConfig);
@@ -81,6 +89,10 @@ function createFirestoreClient() {
 }
 export const db = createFirestoreClient();
 export const auth = getAuth(app);
+export const authPersistenceReady: Promise<void> = setPersistence(
+  auth,
+  browserSessionPersistence
+).catch(() => {});
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -938,6 +950,15 @@ async function ensureFirestoreUserProfileInternal(
   void ensureUserReferralCodeMapping(uid, existingRefCode, existingName);
   void registerUserUniqueIdentifiers(uid, email, phone, false).catch(() => {});
 
+  const todayKey = getTodayLocalDateKey();
+  const dailyCounters = normalizeDailyCounters(
+    profileData.dailyTaskDate,
+    profileData.dailyMathCount,
+    profileData.dailyQuizCount,
+    profileData.dailyCaptchaCount,
+    todayKey
+  );
+
   return {
     id: uid,
     name: existingName,
@@ -961,7 +982,11 @@ async function ensureFirestoreUserProfileInternal(
     pendingSpinAtMs:
       typeof profileData.pendingSpinAt?.toMillis === 'function'
         ? profileData.pendingSpinAt.toMillis()
-        : undefined
+        : undefined,
+    dailyTaskDate: dailyCounters.date,
+    dailyMathCount: dailyCounters.math,
+    dailyQuizCount: dailyCounters.quiz,
+    dailyCaptchaCount: dailyCounters.captcha
   };
 }
 
@@ -1092,8 +1117,9 @@ function assertFinitePositive(val: unknown, min: number, max: number, label: str
 
 export async function incrementFirestoreUserCoins(
   uid: string,
-  source: 'math' | 'quiz' | 'captcha' = 'math'
-): Promise<void> {
+  source: 'math' | 'quiz' | 'captcha' = 'math',
+  todayKey: string = getTodayLocalDateKey()
+): Promise<DailyTaskCounters> {
   const fbUser = auth.currentUser;
   if (!fbUser) {
     throw new Error('কয়েন সংগ্রহ করতে আগে লগইন করুন!');
@@ -1102,6 +1128,7 @@ export async function incrementFirestoreUserCoins(
   if (sanitizeId(uid) !== safeUid) {
     throw new Error('অননুমোদিত অ্যাকাউন্ট অনুরোধ!');
   }
+  const safeTodayKey = /^\d{4}-\d{2}-\d{2}$/.test(todayKey) ? todayKey : getTodayLocalDateKey();
   const userRef = doc(db, 'users', safeUid);
   const txId = sanitizeId(
     'TX-COIN-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(100 + Math.random() * 900)
@@ -1115,7 +1142,7 @@ export async function incrementFirestoreUserCoins(
         : 'ম্যাথ টাস্ক কয়েন (+২০ কয়েন)';
   const path = `users/${safeUid}`;
   try {
-    await runTransaction(db, async transaction => {
+    return await runTransaction(db, async transaction => {
       const userSnap = await transaction.get(userRef);
       if (!userSnap.exists()) {
         throw new Error('USER_NOT_FOUND');
@@ -1128,8 +1155,38 @@ export async function incrementFirestoreUserCoins(
       if (!Number.isFinite(currCoins) || currCoins < 0) {
         throw new Error('INVALID_COINS');
       }
+
+      const currentCounters = normalizeDailyCounters(
+        data.dailyTaskDate,
+        data.dailyMathCount,
+        data.dailyQuizCount,
+        data.dailyCaptchaCount,
+        safeTodayKey
+      );
+      const activeCount =
+        source === 'quiz'
+          ? currentCounters.quiz
+          : source === 'captcha'
+            ? currentCounters.captcha
+            : currentCounters.math;
+
+      if (activeCount >= DAILY_TASK_LIMIT) {
+        throw new Error(`DAILY_LIMIT_REACHED:${source}`);
+      }
+
+      const nextCounters: DailyTaskCounters = {
+        date: safeTodayKey,
+        math: source === 'math' ? currentCounters.math + 1 : currentCounters.math,
+        quiz: source === 'quiz' ? currentCounters.quiz + 1 : currentCounters.quiz,
+        captcha: source === 'captcha' ? currentCounters.captcha + 1 : currentCounters.captcha
+      };
+
       transaction.update(userRef, {
         coins: currCoins + 20,
+        dailyTaskDate: safeTodayKey,
+        dailyMathCount: nextCounters.math,
+        dailyQuizCount: nextCounters.quiz,
+        dailyCaptchaCount: nextCounters.captcha,
         updatedAt: serverTimestamp()
       });
       transaction.set(txRef, {
@@ -1147,8 +1204,19 @@ export async function incrementFirestoreUserCoins(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
+
+      return nextCounters;
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.startsWith('DAILY_LIMIT_REACHED:') ||
+        error.message === 'USER_BLOCKED' ||
+        error.message === 'USER_NOT_FOUND' ||
+        error.message === 'INVALID_COINS')
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

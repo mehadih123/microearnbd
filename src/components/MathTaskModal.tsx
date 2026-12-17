@@ -9,11 +9,13 @@ interface MathTaskModalProps {
   onClose: () => void;
   coins: number;
   balance: number;
-  onWinMathCoins: (coinsWon: number) => Promise<void> | void;
+  onWinMathCoins: (coinsWon: number) => Promise<boolean | void> | boolean | void;
   onConvertCoins: () => Promise<void> | void;
   onShowToast: (msg: string) => void;
   onTaskSubmitted?: () => void;
   language?: Language;
+  dailyUsedCount?: number;
+  dailyLimit?: number;
 }
 
 export const MathTaskModal: React.FC<MathTaskModalProps> = ({
@@ -25,7 +27,9 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
   onConvertCoins,
   onShowToast,
   onTaskSubmitted,
-  language = 'bn'
+  language = 'bn',
+  dailyUsedCount = 0,
+  dailyLimit = 50
 }) => {
   const isBn = language === 'bn';
   const [problem, setProblem] = useState<GeneratedMathProblem>(() => generateAdditionProblem());
@@ -34,6 +38,11 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
   const [solvedInSession, setSolvedInSession] = useState(0);
   const [isProcessingReward, setIsProcessingReward] = useState(false);
   const isMountedRef = useRef(true);
+  const submissionLockRef = useRef(false);
+
+  const safeUsed = Math.max(0, Math.min(dailyLimit, Math.floor(dailyUsedCount)));
+  const remainingToday = Math.max(0, dailyLimit - safeUsed);
+  const isLimitReached = remainingToday <= 0;
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -44,16 +53,32 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
 
   if (!isOpen) return null;
 
+  const limitReachedMessage = isBn
+    ? `আজকের ${dailyLimit}টি ম্যাথ টাস্ক সম্পন্ন হয়ে গেছে! রাত ১২:০০ টায় আবার শুরু হবে।`
+    : `Today's limit of ${dailyLimit} Math tasks reached! Resets at 12:00 AM midnight.`;
+
   const evaluateAnswer = async (val: number) => {
-    if (isProcessingReward) return;
+    if (isProcessingReward || submissionLockRef.current) return;
+
+    if (isLimitReached) {
+      playSound('error');
+      setFeedback({ type: 'error', text: limitReachedMessage });
+      onShowToast(limitReachedMessage);
+      return;
+    }
 
     if (val === problem.answer) {
+      submissionLockRef.current = true;
       setIsProcessingReward(true);
 
       try {
-        await onWinMathCoins(20);
+        const credited = await onWinMathCoins(20);
 
         if (!isMountedRef.current) return;
+        if (credited === false) {
+          setFeedback({ type: 'error', text: limitReachedMessage });
+          return;
+        }
 
         playSound('coin');
         setSolvedInSession(prev => prev + 1);
@@ -68,6 +93,7 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
         setUserAnswer('');
         onTaskSubmitted?.();
       } finally {
+        submissionLockRef.current = false;
         if (isMountedRef.current) {
           setIsProcessingReward(false);
         }
@@ -89,7 +115,13 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isProcessingReward) return;
+    if (isProcessingReward || submissionLockRef.current) return;
+    if (isLimitReached) {
+      playSound('error');
+      setFeedback({ type: 'error', text: limitReachedMessage });
+      onShowToast(limitReachedMessage);
+      return;
+    }
     const parsed = parseInt(userAnswer.trim(), 10);
     if (isNaN(parsed)) {
       playSound('error');
@@ -204,6 +236,30 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
             </div>
           </div>
 
+          {/* Daily Task Limit Bar */}
+          <div
+            className={`px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-2 text-xs font-bold ${
+              isLimitReached
+                ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                : 'bg-teal-50/80 dark:bg-teal-950/30 border-teal-200 dark:border-teal-800/70 text-teal-800 dark:text-teal-300'
+            }`}
+          >
+            <span>
+              {isBn
+                ? `আজকের লিমিট: ${safeUsed} / ${dailyLimit} টি`
+                : `Daily Limit: ${safeUsed} / ${dailyLimit}`}
+            </span>
+            <span className="text-[11px] opacity-90">
+              {isLimitReached
+                ? isBn
+                  ? 'রাত ১২:০০ টায় রিসেট'
+                  : 'Resets at 12:00 AM'
+                : isBn
+                  ? `বাকি ${remainingToday}টি • ১২:০০ AM রিসেট`
+                  : `${remainingToday} left • 12 AM reset`}
+            </span>
+          </div>
+
           {/* Addition Math Problem Card */}
           <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-center space-y-4">
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
@@ -215,76 +271,87 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
               </span>
             </div>
 
-            <div className="py-5 px-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-inner">
-              <div className="text-4xl sm:text-5xl font-black tracking-wider text-slate-900 dark:text-white font-mono">
-                {problem.a} + {problem.b} = ?
+            {isLimitReached ? (
+              <div className="py-6 px-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-center space-y-2">
+                <AlertCircle className="w-8 h-8 text-rose-500 mx-auto" />
+                <p className="text-sm font-black text-rose-700 dark:text-rose-300">
+                  {limitReachedMessage}
+                </p>
               </div>
-            </div>
-
-            {/* Quick Tap Choice Buttons */}
-            <div className="grid grid-cols-4 gap-2">
-              {problem.options.map((opt, idx) => (
-                <button
-                  key={`${problem.id}-${idx}`}
-                  type="button"
-                  disabled={isProcessingReward}
-                  onClick={() => { void evaluateAnswer(opt); }}
-                  className="py-2.5 rounded-xl bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 hover:border-teal-500 hover:bg-teal-50 dark:hover:bg-teal-950/40 font-mono font-black text-base text-slate-900 dark:text-white transition-all cursor-pointer active:scale-95 disabled:opacity-60 disabled:cursor-wait"
-                >
-                  {opt}
-                </button>
-              ))}
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-3">
-              <input
-                type="number"
-                inputMode="numeric"
-                disabled={isProcessingReward}
-                placeholder={isBn ? 'অথবা যোগফল টাইপ করুন...' : 'Or type the sum...'}
-                value={userAnswer}
-                onWheel={(e) => e.currentTarget.blur()}
-                onChange={(e) => setUserAnswer(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl border-2 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-center text-base font-black font-mono outline-none focus:border-teal-500 disabled:opacity-60"
-              />
-
-              {feedback && (
-                <div
-                  className={`p-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
-                    feedback.type === 'success'
-                      ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800'
-                      : 'bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-800'
-                  }`}
-                >
-                  {isProcessingReward ? (
-                    <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
-                  ) : feedback.type === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 shrink-0" />
-                  )}
-                  <span>{feedback.text}</span>
+            ) : (
+              <>
+                <div className="py-5 px-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-inner">
+                  <div className="text-4xl sm:text-5xl font-black tracking-wider text-slate-900 dark:text-white font-mono">
+                    {problem.a} + {problem.b} = ?
+                  </div>
                 </div>
-              )}
 
-              <button
-                type="submit"
-                disabled={isProcessingReward}
-                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-black text-sm shadow-md shadow-teal-600/20 flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-60 disabled:cursor-wait"
-              >
-                {isProcessingReward ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>{isBn ? 'কয়েন ভেরিফাই হচ্ছে...' : 'Processing Reward...'}</span>
-                  </>
-                ) : (
-                  <>
-                    <span>{isBn ? 'উত্তর সাবমিট করুন (+২০ কয়েন)' : 'Submit Answer (+20 Coins)'}</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
-              </button>
-            </form>
+                {/* Quick Tap Choice Buttons */}
+                <div className="grid grid-cols-4 gap-2">
+                  {problem.options.map((opt, idx) => (
+                    <button
+                      key={`${problem.id}-${idx}`}
+                      type="button"
+                      disabled={isProcessingReward || isLimitReached}
+                      onClick={() => { void evaluateAnswer(opt); }}
+                      className="py-2.5 rounded-xl bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 hover:border-teal-500 hover:bg-teal-50 dark:hover:bg-teal-950/40 font-mono font-black text-base text-slate-900 dark:text-white transition-all cursor-pointer active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed"
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+
+                <form onSubmit={handleSubmit} className="space-y-3">
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    disabled={isProcessingReward || isLimitReached}
+                    placeholder={isBn ? 'অথবা যোগফল টাইপ করুন...' : 'Or type the sum...'}
+                    value={userAnswer}
+                    onWheel={(e) => e.currentTarget.blur()}
+                    onChange={(e) => setUserAnswer(e.target.value)}
+                    className="w-full px-4 py-3 rounded-xl border-2 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-center text-base font-black font-mono outline-none focus:border-teal-500 disabled:opacity-60"
+                  />
+
+                  {feedback && (
+                    <div
+                      className={`p-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
+                        feedback.type === 'success'
+                          ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800'
+                          : 'bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-800'
+                      }`}
+                    >
+                      {isProcessingReward ? (
+                        <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                      ) : feedback.type === 'success' ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{feedback.text}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={isProcessingReward || isLimitReached}
+                    className="w-full py-3.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-black text-sm shadow-md shadow-teal-600/20 flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    {isProcessingReward ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>{isBn ? 'কয়েন ভেরিফাই হচ্ছে...' : 'Processing Reward...'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>{isBn ? 'উত্তর সাবমিট করুন (+২০ কয়েন)' : 'Submit Answer (+20 Coins)'}</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                </form>
+              </>
+            )}
           </div>
 
           <p className="text-[11px] text-center text-slate-400 dark:text-slate-500">

@@ -42,6 +42,7 @@ import {
 
 import {
   auth,
+  authPersistenceReady,
   db,
   BOOTSTRAPPED_ADMIN_EMAIL,
   isAuthorizedAdminUser,
@@ -116,6 +117,18 @@ import {
   captureAndSanitizeReferralParamFromUrl,
   getPendingReferralCode
 } from './utils/referralSecurity';
+import {
+  DAILY_TASK_LIMIT,
+  DailyTaskCounters,
+  DailyTaskSource,
+  getTodayLocalDateKey,
+  getMsUntilNextMidnight,
+  normalizeDailyCounters,
+  readLocalDailyTaskCounters,
+  writeLocalDailyTaskCounters
+} from './utils/dailyTaskLimits';
+
+const EXIT_LOGOUT_FLAG_KEY = 'microearn_exited_session';
 
 export default function App() {
   // UI Theme preference
@@ -231,7 +244,19 @@ export default function App() {
   const authModalOpenRef = useRef<boolean>(authModalOpen);
   const lastAuthToastUidRef = useRef<string | null>(null);
   const openedWithReferralRef = useRef<boolean>(false);
+  const referralArrivalActiveRef = useRef<boolean>(false);
   const initialReferralCheckedRef = useRef<boolean>(false);
+
+  const hasOpenedEntryPopupRef = useRef<boolean>(false);
+
+  // Daily 50-task limit counters (Math, Quiz, Captcha) with midnight 12:00 AM auto-reset
+  const [todayDateKey, setTodayDateKey] = useState<string>(() => getTodayLocalDateKey());
+  const [dailyTaskCounters, setDailyTaskCounters] = useState<DailyTaskCounters>(() =>
+    readLocalDailyTaskCounters('guest', getTodayLocalDateKey())
+  );
+  const todayDateKeyRef = useRef<string>(todayDateKey);
+  const dailyTaskCountersRef = useRef<DailyTaskCounters>(dailyTaskCounters);
+  const taskAwardLockRef = useRef<boolean>(false);
 
   // Synchronously capture referral parameter (?ref=... / #ref=...) BEFORE any auth listener fires.
   // Never triggers auto-login, session restore, or cross-account activation.
@@ -240,6 +265,7 @@ export default function App() {
     const capturedOnBoot = captureAndSanitizeReferralParamFromUrl();
     if (capturedOnBoot) {
       openedWithReferralRef.current = true;
+      referralArrivalActiveRef.current = true;
     }
   }
 
@@ -250,8 +276,70 @@ export default function App() {
         setActiveReferralCode(pendingRef);
         setAuthModalMode('signup');
         setAuthModalOpen(true);
+        setCurrentUser(null);
+        setBalance(0);
+        setPendingEscrowBalance(0);
+        void signOut(auth).catch(() => {});
+        return;
       }
     }
+    if (!hasOpenedEntryPopupRef.current) {
+      hasOpenedEntryPopupRef.current = true;
+      setRulesModalOpen(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    todayDateKeyRef.current = todayDateKey;
+  }, [todayDateKey]);
+
+  useEffect(() => {
+    dailyTaskCountersRef.current = dailyTaskCounters;
+  }, [dailyTaskCounters]);
+
+  // Automatic 12:00 AM (Midnight) Daily Task Limit Reset + wake/focus check
+  useEffect(() => {
+    let midnightTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const syncDateRollover = () => {
+      const nowKey = getTodayLocalDateKey();
+      if (nowKey !== todayDateKeyRef.current) {
+        todayDateKeyRef.current = nowKey;
+        setTodayDateKey(nowKey);
+        const resetCounters: DailyTaskCounters = {
+          date: nowKey,
+          math: 0,
+          quiz: 0,
+          captcha: 0
+        };
+        setDailyTaskCounters(resetCounters);
+        writeLocalDailyTaskCounters(resetCounters, auth.currentUser?.uid || 'guest');
+      }
+    };
+
+    const scheduleNextMidnight = () => {
+      if (midnightTimer) clearTimeout(midnightTimer);
+      midnightTimer = setTimeout(() => {
+        syncDateRollover();
+        scheduleNextMidnight();
+      }, getMsUntilNextMidnight());
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncDateRollover();
+      }
+    };
+
+    scheduleNextMidnight();
+    window.addEventListener('focus', syncDateRollover);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      if (midnightTimer) clearTimeout(midnightTimer);
+      window.removeEventListener('focus', syncDateRollover);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
   }, []);
 
   useEffect(() => {
@@ -273,15 +361,15 @@ export default function App() {
     }, 4000);
   }, []);
 
-  const maybeOpenFirstLoginRules = useCallback((uid: string) => {
-    if (!uid) return;
-    const key = `microearn_rules_seen_v1_${uid}`;
-    try {
-      if (localStorage.getItem(key) === '1') return;
-      localStorage.setItem(key, '1');
+  const openLoginOrEntryRules = useCallback((isExplicitLogin = false) => {
+    if (isExplicitLogin) {
+      hasOpenedEntryPopupRef.current = true;
       setRulesModalOpen(true);
-    } catch {
-      // If localStorage is blocked, avoid repeatedly forcing the modal
+      return;
+    }
+    if (!hasOpenedEntryPopupRef.current) {
+      hasOpenedEntryPopupRef.current = true;
+      setRulesModalOpen(true);
     }
   }, []);
 
@@ -332,6 +420,7 @@ export default function App() {
       const captured = captureAndSanitizeReferralParamFromUrl();
       if (captured) {
         openedWithReferralRef.current = true;
+        referralArrivalActiveRef.current = true;
         setActiveReferralCode(captured);
         setAuthModalMode('signup');
         setAuthModalOpen(true);
@@ -345,6 +434,62 @@ export default function App() {
     window.addEventListener('hashchange', handleHashRefCapture);
     return () => {
       window.removeEventListener('hashchange', handleHashRefCapture);
+    };
+  }, []);
+
+  // Auto-Logout when leaving/exiting the site (pagehide / beforeunload) WITHOUT touching Firestore balances/coins
+  // and WITHOUT triggering on external target="_blank" social/job links or modal interactions.
+  useEffect(() => {
+    const performExitSignOut = () => {
+      if (!auth.currentUser) return;
+      try {
+        sessionStorage.setItem(EXIT_LOGOUT_FLAG_KEY, '1');
+      } catch {
+        // Ignore sessionStorage restrictions
+      }
+      void signOut(auth).catch(() => {});
+    };
+
+    const handlePageHide = () => {
+      performExitSignOut();
+    };
+
+    const handleBeforeUnload = () => {
+      performExitSignOut();
+    };
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      let exitedBefore = false;
+      try {
+        exitedBefore = sessionStorage.getItem(EXIT_LOGOUT_FLAG_KEY) === '1';
+      } catch {
+        exitedBefore = false;
+      }
+      if (event.persisted && (exitedBefore || !auth.currentUser)) {
+        try {
+          sessionStorage.removeItem(EXIT_LOGOUT_FLAG_KEY);
+        } catch {
+          // Ignore
+        }
+        setAdminDeviceToken(null);
+        setAdminDashboardModalOpen(false);
+        setSecretAdminModalOpen(false);
+        setCurrentUser(null);
+        setBalance(0);
+        setPendingEscrowBalance(0);
+        setCoins(guestCoinsRef.current);
+        void signOut(auth).catch(() => {});
+      }
+    };
+
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('pageshow', handlePageShow);
+
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('pageshow', handlePageShow);
     };
   }, []);
 
@@ -499,9 +644,27 @@ export default function App() {
       if (typeof profile.coins === 'number' && Number.isFinite(profile.coins) && profile.coins >= 0) {
         setCoins(Math.floor(profile.coins));
       }
+      const nowKey = getTodayLocalDateKey();
+      const cloudDaily = normalizeDailyCounters(
+        profile.dailyTaskDate,
+        profile.dailyMathCount,
+        profile.dailyQuizCount,
+        profile.dailyCaptchaCount,
+        nowKey
+      );
+      const localDaily = readLocalDailyTaskCounters(profile.id, nowKey);
+      const mergedDaily: DailyTaskCounters = {
+        date: nowKey,
+        math: Math.max(cloudDaily.math, localDaily.math),
+        quiz: Math.max(cloudDaily.quiz, localDaily.quiz),
+        captcha: Math.max(cloudDaily.captcha, localDaily.captcha)
+      };
+      setTodayDateKey(nowKey);
+      setDailyTaskCounters(mergedDaily);
+      writeLocalDailyTaskCounters(mergedDaily, profile.id);
       setActiveReferralCode('');
       setAuthModalOpen(false);
-      maybeOpenFirstLoginRules(profile.id);
+      openLoginOrEntryRules(Boolean(options?.showWelcomeToast || authModalOpenRef.current));
 
       if (options?.showWelcomeToast && lastAuthToastUidRef.current !== profile.id) {
         lastAuthToastUidRef.current = profile.id;
@@ -521,9 +684,45 @@ export default function App() {
     const syncSignedInUser = async (fbUser: typeof auth.currentUser, attempt = 0) => {
       if (isDisposed) return;
 
+      await authPersistenceReady;
+      if (isDisposed) return;
+
+      // Clear any leftover exited session when returning to the site
+      let exitedSession = false;
+      try {
+        exitedSession = sessionStorage.getItem(EXIT_LOGOUT_FLAG_KEY) === '1';
+        if (exitedSession) {
+          sessionStorage.removeItem(EXIT_LOGOUT_FLAG_KEY);
+        }
+      } catch {
+        exitedSession = false;
+      }
+
+      if (exitedSession) {
+        setCurrentUser(null);
+        setBalance(0);
+        setPendingEscrowBalance(0);
+        setCoins(guestCoinsRef.current);
+        setTransactions([]);
+        setOrders([]);
+        setWithdrawals([]);
+        setProofs([]);
+        setFeedbacks([]);
+        setSupportMessages([]);
+        if (fbUser) {
+          try {
+            await signOut(auth);
+          } catch {
+            // Ignore signOut errors
+          }
+        }
+        setAuthReady(true);
+        return;
+      }
+
       // CRITICAL: If the visitor arrived via a referral link (?ref= / #ref=), never restore
       // or activate any existing session automatically; clear any cached session and show clean Registration Form.
-      if (openedWithReferralRef.current) {
+      if (openedWithReferralRef.current || referralArrivalActiveRef.current) {
         openedWithReferralRef.current = false;
         const pendingRef = getPendingReferralCode();
         setActiveReferralCode(pendingRef);
@@ -548,6 +747,7 @@ export default function App() {
           }
           return;
         }
+        referralArrivalActiveRef.current = false;
       }
 
       const isGoogleUser = Boolean(fbUser?.providerData?.some(p => p.providerId === 'google.com'));
@@ -694,6 +894,26 @@ export default function App() {
         if (safeBal !== null) setBalance(safeBal);
         if (safeEscrow !== null) setPendingEscrowBalance(safeEscrow);
         if (safeCoins !== null) setCoins(safeCoins);
+
+        const nowKey = getTodayLocalDateKey();
+        const cloudDaily = normalizeDailyCounters(
+          data.dailyTaskDate,
+          data.dailyMathCount,
+          data.dailyQuizCount,
+          data.dailyCaptchaCount,
+          nowKey
+        );
+        const localDaily = readLocalDailyTaskCounters(uid, nowKey);
+        const mergedDaily: DailyTaskCounters = {
+          date: nowKey,
+          math: Math.max(cloudDaily.math, localDaily.math),
+          quiz: Math.max(cloudDaily.quiz, localDaily.quiz),
+          captcha: Math.max(cloudDaily.captcha, localDaily.captcha)
+        };
+        setTodayDateKey(nowKey);
+        setDailyTaskCounters(mergedDaily);
+        writeLocalDailyTaskCounters(mergedDaily, uid);
+
         setCurrentUser(prev =>
           prev
             ? {
@@ -702,6 +922,10 @@ export default function App() {
                 balance: safeBal !== null ? safeBal : prev.balance,
                 pendingEscrowBalance: safeEscrow !== null ? safeEscrow : prev.pendingEscrowBalance,
                 coins: safeCoins !== null ? safeCoins : prev.coins,
+                dailyTaskDate: mergedDaily.date,
+                dailyMathCount: mergedDaily.math,
+                dailyQuizCount: mergedDaily.quiz,
+                dailyCaptchaCount: mergedDaily.captcha,
                 availableSpins:
                   typeof data.availableSpins === 'number' && Number.isFinite(data.availableSpins)
                     ? Math.max(0, Math.floor(data.availableSpins))
@@ -1093,6 +1317,12 @@ export default function App() {
   // =========================================================================
   const handleAuthSuccess = (user: UserAccount, isNewSignup = false) => {
     openedWithReferralRef.current = false;
+    referralArrivalActiveRef.current = false;
+    try {
+      sessionStorage.removeItem(EXIT_LOGOUT_FLAG_KEY);
+    } catch {
+      // Ignore
+    }
     lastAuthToastUidRef.current = user.id;
     setCurrentUser(user);
     if (typeof user.balance === 'number' && Number.isFinite(user.balance) && user.balance >= 0) {
@@ -1108,10 +1338,29 @@ export default function App() {
     if (typeof user.coins === 'number' && Number.isFinite(user.coins) && user.coins >= 0) {
       setCoins(Math.floor(user.coins));
     }
+    const nowKey = getTodayLocalDateKey();
+    const cloudDaily = normalizeDailyCounters(
+      user.dailyTaskDate,
+      user.dailyMathCount,
+      user.dailyQuizCount,
+      user.dailyCaptchaCount,
+      nowKey
+    );
+    const localDaily = readLocalDailyTaskCounters(user.id, nowKey);
+    const mergedDaily: DailyTaskCounters = {
+      date: nowKey,
+      math: Math.max(cloudDaily.math, localDaily.math),
+      quiz: Math.max(cloudDaily.quiz, localDaily.quiz),
+      captcha: Math.max(cloudDaily.captcha, localDaily.captcha)
+    };
+    setTodayDateKey(nowKey);
+    setDailyTaskCounters(mergedDaily);
+    writeLocalDailyTaskCounters(mergedDaily, user.id);
+
     setGuestCoins(0);
     setActiveReferralCode('');
     setAuthModalOpen(false);
-    maybeOpenFirstLoginRules(user.id);
+    openLoginOrEntryRules(true);
     showToast(
       isNewSignup
         ? language === 'bn'
@@ -1129,11 +1378,19 @@ export default function App() {
     setAdminDeviceToken(null);
     setAdminDashboardModalOpen(false);
     setSecretAdminModalOpen(false);
+    try {
+      sessionStorage.removeItem(EXIT_LOGOUT_FLAG_KEY);
+    } catch {
+      // Ignore
+    }
     await signOut(auth);
     setCurrentUser(null);
     setBalance(0);
     setPendingEscrowBalance(0);
     setCoins(0);
+    const nowKey = getTodayLocalDateKey();
+    setTodayDateKey(nowKey);
+    setDailyTaskCounters(readLocalDailyTaskCounters('guest', nowKey));
     setAuthModalOpen(true);
     showToast(language === 'bn' ? 'লগআউট সম্পন্ন হয়েছে' : 'Signed out');
   };
@@ -1642,25 +1899,107 @@ export default function App() {
     showToast('সাপোর্ট মেসেজটি স্থায়ীভাবে ডিলিট করা হয়েছে।');
   };
 
-  // +20 COINS PER MATH / QUIZ / CAPTCHA & INSTANT 1,000 COINS -> ৳1.00 BDT CONVERSION
+  // +20 COINS PER MATH / QUIZ / CAPTCHA (STRICT 50/DAY LIMIT PER CATEGORY, MIDNIGHT RESET)
+  const getTaskLimitReachedText = (source: DailyTaskSource): string => {
+    const isBn = languageRef.current === 'bn';
+    if (source === 'math') {
+      return isBn
+        ? `আজকের ${DAILY_TASK_LIMIT}টি ম্যাথ টাস্ক সম্পন্ন হয়ে গেছে! রাত ১২:০০ টায় আবার শুরু হবে।`
+        : `Today's limit of ${DAILY_TASK_LIMIT} Math tasks reached! Resets at 12:00 AM midnight.`;
+    }
+    if (source === 'quiz') {
+      return isBn
+        ? `আজকের ${DAILY_TASK_LIMIT}টি কুইজ সম্পন্ন হয়ে গেছে! রাত ১২:০০ টায় আবার শুরু হবে।`
+        : `Today's limit of ${DAILY_TASK_LIMIT} Quizzes reached! Resets at 12:00 AM midnight.`;
+    }
+    return isBn
+      ? `আজকের ${DAILY_TASK_LIMIT}টি ক্যাপচা সলভিং সম্পন্ন হয়ে গেছে! রাত ১২:০০ টায় আবার শুরু হবে।`
+      : `Today's limit of ${DAILY_TASK_LIMIT} Captchas reached! Resets at 12:00 AM midnight.`;
+  };
+
   const awardTaskCoins = async (
     coinsWon: number,
-    source: 'math' | 'quiz' | 'captcha' = 'math'
-  ) => {
+    source: DailyTaskSource = 'math'
+  ): Promise<boolean> => {
+    if (taskAwardLockRef.current) return false;
+
+    const nowKey = getTodayLocalDateKey();
+    const uid = auth.currentUser?.uid || null;
+    const storageKey = uid || 'guest';
+
+    const stateCounters =
+      dailyTaskCountersRef.current.date === nowKey
+        ? dailyTaskCountersRef.current
+        : { date: nowKey, math: 0, quiz: 0, captcha: 0 };
+    const localCounters = readLocalDailyTaskCounters(storageKey, nowKey);
+    const liveCounters: DailyTaskCounters = {
+      date: nowKey,
+      math: Math.max(stateCounters.math, localCounters.math),
+      quiz: Math.max(stateCounters.quiz, localCounters.quiz),
+      captcha: Math.max(stateCounters.captcha, localCounters.captcha)
+    };
+
+    if (nowKey !== todayDateKeyRef.current) {
+      todayDateKeyRef.current = nowKey;
+      setTodayDateKey(nowKey);
+    }
+
+    if (liveCounters[source] >= DAILY_TASK_LIMIT) {
+      setDailyTaskCounters(liveCounters);
+      writeLocalDailyTaskCounters(liveCounters, storageKey);
+      playSound('error');
+      showToast(getTaskLimitReachedText(source));
+      return false;
+    }
+
     const safeAmount = coinsWon > 0 ? coinsWon : 20;
-    if (auth.currentUser && currentUser) {
-      try {
-        await incrementFirestoreUserCoins(auth.currentUser.uid, source);
-      } catch (err: unknown) {
-        playSound('error');
-        const msg = err instanceof Error && err.message && !err.message.startsWith('{')
-          ? err.message
-          : 'কয়েন যোগ করতে সমস্যা হয়েছে!';
-        showToast(msg);
+    taskAwardLockRef.current = true;
+    try {
+      if (auth.currentUser && currentUser) {
+        try {
+          const nextCounters = await incrementFirestoreUserCoins(
+            auth.currentUser.uid,
+            source,
+            nowKey
+          );
+          dailyTaskCountersRef.current = nextCounters;
+          setDailyTaskCounters(nextCounters);
+          writeLocalDailyTaskCounters(nextCounters, auth.currentUser.uid);
+          return true;
+        } catch (err: unknown) {
+          playSound('error');
+          if (err instanceof Error && err.message.startsWith('DAILY_LIMIT_REACHED:')) {
+            const cappedCounters: DailyTaskCounters = {
+              ...liveCounters,
+              [source]: DAILY_TASK_LIMIT
+            };
+            dailyTaskCountersRef.current = cappedCounters;
+            setDailyTaskCounters(cappedCounters);
+            writeLocalDailyTaskCounters(cappedCounters, auth.currentUser.uid);
+            showToast(getTaskLimitReachedText(source));
+            return false;
+          }
+          const msg =
+            err instanceof Error && err.message && !err.message.startsWith('{')
+              ? err.message
+              : 'কয়েন যোগ করতে সমস্যা হয়েছে!';
+          showToast(msg);
+          return false;
+        }
+      } else {
+        const nextCounters: DailyTaskCounters = {
+          ...liveCounters,
+          [source]: Math.min(DAILY_TASK_LIMIT, liveCounters[source] + 1)
+        };
+        dailyTaskCountersRef.current = nextCounters;
+        setDailyTaskCounters(nextCounters);
+        writeLocalDailyTaskCounters(nextCounters, 'guest');
+        setGuestCoins(prev => prev + safeAmount);
+        setCoins(prev => prev + safeAmount);
+        return true;
       }
-    } else {
-      setGuestCoins(prev => prev + safeAmount);
-      setCoins(prev => prev + safeAmount);
+    } finally {
+      taskAwardLockRef.current = false;
     }
   };
 
@@ -2035,6 +2374,8 @@ export default function App() {
           onShowToast={showToast}
           onTaskSubmitted={handleTaskSubmitted}
           language={language}
+          dailyUsedCount={dailyTaskCounters.date === todayDateKey ? dailyTaskCounters.math : 0}
+          dailyLimit={DAILY_TASK_LIMIT}
         />
       )}
 
@@ -2058,6 +2399,8 @@ export default function App() {
           error={quizError}
           onFetchQuestions={() => handleFetchQuizQuestions()}
           onConsumeQuestion={handleConsumeQuizQuestion}
+          dailyUsedCount={dailyTaskCounters.date === todayDateKey ? dailyTaskCounters.quiz : 0}
+          dailyLimit={DAILY_TASK_LIMIT}
         />
       )}
 
@@ -2076,6 +2419,8 @@ export default function App() {
           onShowToast={showToast}
           onTaskSubmitted={handleTaskSubmitted}
           language={language}
+          dailyUsedCount={dailyTaskCounters.date === todayDateKey ? dailyTaskCounters.captcha : 0}
+          dailyLimit={DAILY_TASK_LIMIT}
         />
       )}
 
@@ -2281,7 +2626,18 @@ export default function App() {
           isOpen={authModalOpen}
           initialMode={authModalMode}
           onClose={() => {
+            openedWithReferralRef.current = false;
+            referralArrivalActiveRef.current = false;
             setAuthModalOpen(false);
+          }}
+          onAuthFlowStart={() => {
+            openedWithReferralRef.current = false;
+            referralArrivalActiveRef.current = false;
+            try {
+              sessionStorage.removeItem(EXIT_LOGOUT_FLAG_KEY);
+            } catch {
+              // Ignore
+            }
           }}
           onSuccess={handleAuthSuccess}
           guestCoins={guestCoins}

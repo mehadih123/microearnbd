@@ -621,6 +621,15 @@
           "type": "string",
           "maxLength": 64
         },
+        "feePercent": {
+          "type": "number"
+        },
+        "feeAmount": {
+          "type": "number"
+        },
+        "netAmount": {
+          "type": "number"
+        },
         "rejectReason": {
           "type": "string",
           "maxLength": 300
@@ -1239,8 +1248,12 @@
         },
         "taskAdInterval": {
           "type": "integer",
-          "enum": [2, 3],
-          "description": "Show task submission ad card every 2 or 3 Math/Captcha/Quiz submissions (default 2)."
+          "enum": [1, 2, 3],
+          "description": "Show task/quiz submission ad card(s) every 1, 2, or 3 submissions (default 2)."
+        },
+        "taskAdCount": {
+          "type": "integer",
+          "description": "Number of ads to show when the submission interval triggers (0 to 20, default 1)."
         },
         "taskAdSlot": {
           "type": "string",
@@ -1528,6 +1541,130 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserFavorite": {
+      "title": "UserFavorite",
+      "description": "Per-user saved/favorited product entry under users/{userId}/favorites/{productId}.",
+      "type": "object",
+      "properties": {
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["productId", "userId", "createdAt"]
+    },
+    "TaskClaim": {
+      "title": "TaskClaim",
+      "description": "Immutable idempotency lock preventing duplicate coin claims on a single task attempt.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["math", "quiz", "captcha"],
+          "maxLength": 16
+        },
+        "isCorrect": {
+          "type": "boolean"
+        },
+        "coinsAwarded": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "userId", "source", "isCorrect", "coinsAwarded", "createdAt"]
+    },
+    "JobClaim": {
+      "title": "JobClaim",
+      "description": "Immutable per-user per-job lock preventing duplicate proof/reward claims on the same micro-job.",
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "proofId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["jobId", "userId", "proofId", "createdAt"]
+    },
+    "UsedTransactionId": {
+      "title": "UsedTransactionId",
+      "description": "Global permanent uniqueness registry preventing reuse of any Transaction ID across users and flows.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["withdrawal", "job_posting", "task_proof", "task_claim"],
+          "maxLength": 24
+        },
+        "refId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "uid", "source", "refId", "createdAt"]
     }
   },
   "firestore": {
@@ -1542,6 +1679,18 @@
     "/users/{userId}/private/{docId}": {
       "schema": "UserPrivatePii",
       "description": "Isolated PII subcollection storing email and phone."
+    },
+    "/users/{userId}/favorites/{productId}": {
+      "schema": "UserFavorite",
+      "description": "Per-user saved favorite products."
+    },
+    "/users/{userId}/taskClaims/{claimId}": {
+      "schema": "TaskClaim",
+      "description": "Per-user idempotent task claim locks."
+    },
+    "/users/{userId}/jobClaims/{jobId}": {
+      "schema": "JobClaim",
+      "description": "Per-user per-micro-job submission/claim lock."
     },
     "/products/{productId}": {
       "schema": "Product",
@@ -1606,6 +1755,10 @@
     "/referrals/{referredUserId}": {
       "schema": "ReferralRecord",
       "description": "Per-referred-user referral attribution and Admin review queue."
+    },
+    "/usedTransactionIds/{trxKey}": {
+      "schema": "UsedTransactionId",
+      "description": "Global unique Transaction ID ledger blocking reuse across withdrawals, job posts, and task proofs."
     }
   }
 }

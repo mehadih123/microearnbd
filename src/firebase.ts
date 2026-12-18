@@ -1115,11 +1115,87 @@ function assertFinitePositive(val: unknown, min: number, max: number, label: str
   return num;
 }
 
+export function normalizeTransactionId(raw: string | undefined | null): string {
+  if (!raw) return '';
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 64);
+}
+
+function extractProofTrxId(proofText: string): string {
+  const match = proofText.match(/\[TrxId\]\s*:\s*([^\n\r]+)/i);
+  if (!match || !match[1]) return '';
+  return normalizeTransactionId(match[1]);
+}
+
+export function subscribeUserFavorites(
+  uid: string,
+  onData: (productIds: string[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const safeUid = sanitizeId(uid);
+  const favCol = collection(db, 'users', safeUid, 'favorites');
+  const q = query(favCol, where('userId', '==', safeUid));
+  return onSnapshot(
+    q,
+    snapshot => {
+      const ids: string[] = [];
+      snapshot.forEach(d => {
+        const pid = String(d.data()?.productId || d.id || '').trim();
+        if (pid) ids.push(pid);
+      });
+      onData(ids);
+    },
+    err => {
+      if (onError) onError(err);
+      else console.warn('Favorites subscription warning:', err);
+    }
+  );
+}
+
+export async function toggleUserFavorite(
+  uid: string,
+  productId: string,
+  currentlyFavorited: boolean
+): Promise<boolean> {
+  const fbUser = auth.currentUser;
+  if (!fbUser) {
+    throw new Error('ফেভারিট সেভ করতে আগে লগইন করুন!');
+  }
+  const safeUid = sanitizeId(fbUser.uid);
+  if (sanitizeId(uid) !== safeUid) {
+    throw new Error('অননুমোদিত ফেভারিট অনুরোধ!');
+  }
+  const safeProductId = sanitizeId(productId);
+  const favRef = doc(db, 'users', safeUid, 'favorites', safeProductId);
+  try {
+    if (currentlyFavorited) {
+      await deleteDoc(favRef);
+      return false;
+    }
+    await setDoc(favRef, {
+      productId: safeProductId,
+      userId: safeUid,
+      createdAt: serverTimestamp()
+    });
+    return true;
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      currentlyFavorited ? OperationType.DELETE : OperationType.CREATE,
+      `users/${safeUid}/favorites/${safeProductId}`
+    );
+  }
+}
+
 export async function incrementFirestoreUserCoins(
   uid: string,
   source: 'math' | 'quiz' | 'captcha' = 'math',
   todayKey: string = getTodayLocalDateKey(),
-  isCorrect = true
+  isCorrect = true,
+  attemptId?: string
 ): Promise<DailyTaskCounters> {
   const fbUser = auth.currentUser;
   if (!fbUser) {
@@ -1130,10 +1206,14 @@ export async function incrementFirestoreUserCoins(
     throw new Error('অননুমোদিত অ্যাকাউন্ট অনুরোধ!');
   }
   const safeTodayKey = /^\d{4}-\d{2}-\d{2}$/.test(todayKey) ? todayKey : getTodayLocalDateKey();
+  const rawClaimId =
+    attemptId && attemptId.trim().length > 0
+      ? attemptId.trim()
+      : `${source}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const claimId = sanitizeId(rawClaimId);
   const userRef = doc(db, 'users', safeUid);
-  const txId = sanitizeId(
-    'TX-COIN-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(100 + Math.random() * 900)
-  );
+  const claimRef = doc(db, 'users', safeUid, 'taskClaims', claimId);
+  const txId = sanitizeId(`TX-CLM-${claimId.slice(-24)}`);
   const txRef = doc(db, 'transactions', txId);
   const taskTitle =
     source === 'quiz'
@@ -1145,8 +1225,12 @@ export async function incrementFirestoreUserCoins(
   try {
     return await runTransaction(db, async transaction => {
       const userSnap = await transaction.get(userRef);
+      const claimSnap = await transaction.get(claimRef);
       if (!userSnap.exists()) {
         throw new Error('USER_NOT_FOUND');
+      }
+      if (claimSnap.exists()) {
+        throw new Error('DUPLICATE_TASK_CLAIM');
       }
       const data = userSnap.data();
       if (data.isBlocked) {
@@ -1182,7 +1266,17 @@ export async function incrementFirestoreUserCoins(
         captcha: source === 'captcha' ? currentCounters.captcha + 1 : currentCounters.captcha
       };
 
-      const nextCoins = isCorrect ? currCoins + 20 : currCoins;
+      const coinsAwarded = isCorrect ? 20 : 0;
+      const nextCoins = currCoins + coinsAwarded;
+
+      transaction.set(claimRef, {
+        id: claimId,
+        userId: safeUid,
+        source,
+        isCorrect: Boolean(isCorrect),
+        coinsAwarded,
+        createdAt: serverTimestamp()
+      });
 
       transaction.update(userRef, {
         coins: nextCoins,
@@ -1200,6 +1294,7 @@ export async function incrementFirestoreUserCoins(
           type: 'coin_reward',
           title: truncateStr(taskTitle, 240),
           amount: 20,
+          refId: claimId,
           date: truncateStr(
             'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
             80,
@@ -1217,6 +1312,7 @@ export async function incrementFirestoreUserCoins(
     if (
       error instanceof Error &&
       (error.message.startsWith('DAILY_LIMIT_REACHED:') ||
+        error.message === 'DUPLICATE_TASK_CLAIM' ||
         error.message === 'USER_BLOCKED' ||
         error.message === 'USER_NOT_FOUND' ||
         error.message === 'INVALID_COINS')
@@ -1932,7 +2028,7 @@ export async function adminCancelOrderAtomic(
 export async function submitAtomicWithdrawal(
   req: WithdrawalRequest,
   tx: Transaction
-): Promise<void> {
+): Promise<{ feePercent: number; feeAmount: number; netAmount: number; trxId: string }> {
   const fbUser = auth.currentUser;
   if (!fbUser) {
     throw new Error('টাকা উত্তোলন করতে আগে লগইন করুন!');
@@ -1943,22 +2039,38 @@ export async function submitAtomicWithdrawal(
   }
 
   const numAmount = assertFinitePositive(req.amount, 100, 500000, 'উত্তোলনের পরিমাণ');
+  const feePercent = 5;
+  const feeAmount = Number(((numAmount * feePercent) / 100).toFixed(2));
+  const netAmount = Number((numAmount - feeAmount).toFixed(2));
+
   const wId = sanitizeId(req.id);
   const txId = sanitizeId(tx.id);
+  const normalizedTrxId = normalizeTransactionId(
+    req.trxId || tx.trxId || `BK${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+  );
+  if (normalizedTrxId.length < 4) {
+    throw new Error('বৈধ Transaction ID (TrxID) তৈরি হয়নি। আবার চেষ্টা করুন।');
+  }
+
   const userRef = doc(db, 'users', authUid);
   const withdrawalRef = doc(db, 'withdrawals', wId);
   const txRef = doc(db, 'transactions', txId);
+  const usedTrxRef = doc(db, 'usedTransactionIds', normalizedTrxId);
   const path = `withdrawals/${wId}`;
 
   try {
     await runTransaction(db, async transaction => {
       const userSnap = await transaction.get(userRef);
       const existingWdrSnap = await transaction.get(withdrawalRef);
+      const usedTrxSnap = await transaction.get(usedTrxRef);
       if (!userSnap.exists()) {
         throw new Error('USER_NOT_FOUND');
       }
       if (existingWdrSnap.exists()) {
-        throw new Error('DUPLICATE_WITHDRAWAL');
+        throw new Error('এই উইথড্রয়াল রিকোয়েস্টটি ইতিমধ্যে জমা হয়েছে! ডাবল ক্লিক এড়িয়ে চলুন।');
+      }
+      if (usedTrxSnap.exists()) {
+        throw new Error('এই Transaction ID (TrxID) ইতিমধ্যে ব্যবহৃত হয়েছে! অনুগ্রহ করে পুনরায় চেষ্টা করুন।');
       }
 
       const userData = userSnap.data();
@@ -1978,6 +2090,14 @@ export async function submitAtomicWithdrawal(
         updatedAt: serverTimestamp()
       });
 
+      transaction.set(usedTrxRef, {
+        id: normalizedTrxId,
+        uid: authUid,
+        source: 'withdrawal',
+        refId: wId,
+        createdAt: serverTimestamp()
+      });
+
       const wPayload: Record<string, unknown> = {
         id: wId,
         userId: authUid,
@@ -1987,33 +2107,51 @@ export async function submitAtomicWithdrawal(
         accountType: req.accountType === 'agent' ? 'agent' : 'personal',
         accountNumber: truncateStr(req.accountNumber, 20, '01700000000'),
         amount: numAmount,
+        feePercent,
+        feeAmount,
+        netAmount,
+        trxId: normalizedTrxId,
         date: truncateStr(req.date, 80, 'আজ'),
         status: 'pending',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       };
-      if (req.trxId) wPayload.trxId = truncateStr(req.trxId, 64);
 
       const txPayload: Record<string, unknown> = {
         id: txId,
         userId: authUid,
         type: 'withdrawal',
-        title: truncateStr(tx.title, 240, 'ক্যাশ আউট রিকোয়েস্ট'),
+        title: truncateStr(
+          `${tx.title || 'ক্যাশ আউট রিকোয়েস্ট'} (৫% ফি: ৳${feeAmount.toFixed(2)}, নেট: ৳${netAmount.toFixed(2)})`,
+          240,
+          'ক্যাশ আউট রিকোয়েস্ট'
+        ),
         amount: numAmount,
         date: truncateStr(tx.date, 80, 'আজ'),
         status: 'pending',
         refId: wId,
+        trxId: normalizedTrxId,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       };
       if (tx.method) txPayload.method = truncateStr(tx.method, 32);
       if (tx.account) txPayload.account = truncateStr(tx.account, 32);
-      if (tx.trxId) txPayload.trxId = truncateStr(tx.trxId, 64);
 
       transaction.set(withdrawalRef, wPayload);
       transaction.set(txRef, txPayload);
     });
+    return { feePercent, feeAmount, netAmount, trxId: normalizedTrxId };
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Transaction ID') ||
+        error.message.includes('অপর্যাপ্ত ব্যালেন্স') ||
+        error.message.includes('ইতিমধ্যে জমা হয়েছে') ||
+        error.message.includes('স্থগিত রয়েছে') ||
+        error.message === 'USER_NOT_FOUND')
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
@@ -2022,7 +2160,7 @@ export async function adminResolveWithdrawalAtomic(
   withdrawalId: string,
   status: 'approved' | 'rejected',
   extra?: { trxId?: string; rejectReason?: string }
-): Promise<{ userId: string; amount: number }> {
+): Promise<{ userId: string; amount: number; feeAmount: number; netAmount: number }> {
   assertAuthorizedAdmin();
   const id = sanitizeId(withdrawalId);
   const path = `withdrawals/${id}`;
@@ -2045,6 +2183,14 @@ export async function adminResolveWithdrawalAtomic(
 
       const targetUid = sanitizeId(String(wdrData.userId || ''));
       const amount = assertFinitePositive(wdrData.amount, 100, 500000, 'উইথড্রয়াল পরিমাণ');
+      const feeAmount =
+        typeof wdrData.feeAmount === 'number' && Number.isFinite(wdrData.feeAmount)
+          ? Number(wdrData.feeAmount.toFixed(2))
+          : Number(((amount * 5) / 100).toFixed(2));
+      const netAmount =
+        typeof wdrData.netAmount === 'number' && Number.isFinite(wdrData.netAmount)
+          ? Number(wdrData.netAmount.toFixed(2))
+          : Number((amount - feeAmount).toFixed(2));
 
       if (status === 'rejected') {
         const userRef = doc(db, 'users', targetUid);
@@ -2085,7 +2231,7 @@ export async function adminResolveWithdrawalAtomic(
       if (extra?.rejectReason) updates.rejectReason = truncateStr(extra.rejectReason, 300);
 
       transaction.update(withdrawalRef, updates);
-      return { userId: targetUid, amount };
+      return { userId: targetUid, amount, feeAmount, netAmount };
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -2249,11 +2395,17 @@ export async function createFirestoreTaskProof(
   const userRef = doc(db, 'users', authUid);
   const jobRef = doc(db, 'jobs', jobId);
   const proofRef = doc(db, 'proofs', id);
+  const jobClaimRef = doc(db, 'users', authUid, 'jobClaims', jobId);
+  const proofTrxId = extractProofTrxId(proof.proofText || '');
+  const usedTrxRef =
+    proofTrxId.length >= 4 ? doc(db, 'usedTransactionIds', proofTrxId) : null;
 
   try {
     return await runTransaction(db, async transaction => {
       const userSnap = await transaction.get(userRef);
       const jobSnap = await transaction.get(jobRef);
+      const jobClaimSnap = await transaction.get(jobClaimRef);
+      const usedTrxSnap = usedTrxRef ? await transaction.get(usedTrxRef) : null;
 
       if (!userSnap.exists()) {
         throw new Error('USER_NOT_FOUND');
@@ -2263,6 +2415,12 @@ export async function createFirestoreTaskProof(
       }
       if (!jobSnap.exists() || jobSnap.data().status !== 'active') {
         throw new Error('এই মাইক্রো-টাস্কটি বর্তমানে সক্রিয় নেই।');
+      }
+      if (jobClaimSnap.exists()) {
+        throw new Error('আপনি ইতিমধ্যে এই মাইক্রো-জবে প্রুফ জমা দিয়েছেন!');
+      }
+      if (usedTrxSnap && usedTrxSnap.exists()) {
+        throw new Error('এই Transaction ID (TrxID) ইতিমধ্যে ব্যবহৃত হয়েছে! অনুগ্রহ করে নতুন ও সঠিক TrxID দিন।');
       }
 
       const jobData = jobSnap.data();
@@ -2278,6 +2436,23 @@ export async function createFirestoreTaskProof(
         240,
         'টাস্ক'
       );
+
+      if (usedTrxRef) {
+        transaction.set(usedTrxRef, {
+          id: proofTrxId,
+          uid: authUid,
+          source: 'task_proof',
+          refId: id,
+          createdAt: serverTimestamp()
+        });
+      }
+
+      transaction.set(jobClaimRef, {
+        jobId,
+        userId: authUid,
+        proofId: id,
+        createdAt: serverTimestamp()
+      });
 
       transaction.set(proofRef, {
         id,
@@ -2299,6 +2474,16 @@ export async function createFirestoreTaskProof(
       return { verifiedReward, verifiedJobTitle };
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('ইতিমধ্যে') ||
+        error.message.includes('সক্রিয় নেই') ||
+        error.message.includes('সকল স্লট') ||
+        error.message.includes('স্থগিত থাকায়') ||
+        error.message === 'USER_NOT_FOUND')
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
@@ -2542,9 +2727,15 @@ export async function createFirestoreUserJobWithTx(
 
   const jobId = sanitizeId(job.id);
   const txId = sanitizeId(tx.id);
+  const normalizedTrxId = normalizeTransactionId(job.paymentTrxId || tx.trxId || '');
+  if (!normalizedTrxId || normalizedTrxId.length < 4) {
+    throw new Error('অনুগ্রহ করে সঠিক bKash Transaction ID (TrxID) লিখুন।');
+  }
+
   const userRef = doc(db, 'users', authUid);
   const jobRef = doc(db, 'jobs', jobId);
   const txRef = doc(db, 'transactions', txId);
+  const usedTrxRef = doc(db, 'usedTransactionIds', normalizedTrxId);
 
   const rewardVal = assertFinitePositive(job.reward, 0.1, 100000, 'টাস্ক রিওয়ার্ড');
   const slotsVal = Math.floor(assertFinitePositive(job.totalSlots, 1, 1000000, 'মোট স্লট'));
@@ -2567,6 +2758,7 @@ export async function createFirestoreUserJobWithTx(
     targetUrl: truncateStr(job.targetUrl, 500, 'https://youtube.com'),
     status: 'pending_admin_approval',
     authorId: authUid,
+    paymentTrxId: normalizedTrxId,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   };
@@ -2586,7 +2778,6 @@ export async function createFirestoreUserJobWithTx(
   if (typeof job.isUserGenerated === 'boolean') jobPayload.isUserGenerated = job.isUserGenerated;
   if (job.postedBy) jobPayload.postedBy = truncateStr(job.postedBy, 100);
   if (job.senderPhone) jobPayload.senderPhone = truncateStr(job.senderPhone, 20);
-  if (job.paymentTrxId) jobPayload.paymentTrxId = truncateStr(job.paymentTrxId, 64);
   if (typeof job.totalBudget === 'number' && Number.isFinite(job.totalBudget)) {
     jobPayload.totalBudget = Math.max(0, Number(job.totalBudget.toFixed(2)));
   }
@@ -2602,23 +2793,46 @@ export async function createFirestoreUserJobWithTx(
     date: truncateStr(tx.date, 80, 'আজ'),
     status: 'pending',
     refId: jobId,
+    trxId: normalizedTrxId,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   };
   if (tx.method) txPayload.method = truncateStr(tx.method, 32);
   if (tx.account) txPayload.account = truncateStr(tx.account, 32);
-  if (tx.trxId) txPayload.trxId = truncateStr(tx.trxId, 64);
 
   try {
     await runTransaction(db, async transaction => {
       const userSnap = await transaction.get(userRef);
+      const jobSnap = await transaction.get(jobRef);
+      const usedTrxSnap = await transaction.get(usedTrxRef);
       if (!userSnap.exists() || userSnap.data().isBlocked) {
         throw new Error('স্থগিত অ্যাকাউন্ট থেকে জব পোস্ট করা যাবে না।');
       }
+      if (jobSnap.exists()) {
+        throw new Error('এই জবটি ইতিমধ্যে সাবমিট করা হয়েছে!');
+      }
+      if (usedTrxSnap.exists()) {
+        throw new Error('এই Transaction ID (TrxID) ইতিমধ্যে ব্যবহৃত হয়েছে! অনুগ্রহ করে নতুন ও সঠিক TrxID দিন।');
+      }
+      transaction.set(usedTrxRef, {
+        id: normalizedTrxId,
+        uid: authUid,
+        source: 'job_posting',
+        refId: jobId,
+        createdAt: serverTimestamp()
+      });
       transaction.set(jobRef, jobPayload);
       transaction.set(txRef, txPayload);
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Transaction ID') ||
+        error.message.includes('ইতিমধ্যে') ||
+        error.message.includes('স্থগিত অ্যাকাউন্ট'))
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.CREATE, `jobs/${jobId}`);
   }
 }
@@ -3292,8 +3506,15 @@ function sanitizeVisibleBoxes(raw: unknown): AdBoxKey[] {
   return Array.from(seen).slice(0, 10);
 }
 
-function sanitizeTaskAdInterval(raw: unknown): 2 | 3 {
-  return Number(raw) === 3 ? 3 : 2;
+function sanitizeTaskAdInterval(raw: unknown): 1 | 2 | 3 {
+  const num = Number(raw);
+  return num === 1 ? 1 : num === 3 ? 3 : 2;
+}
+
+function sanitizeTaskAdCount(raw: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 1;
+  return Math.min(20, Math.max(0, Math.floor(num)));
 }
 
 function sanitizeTaskAdSlot(raw: unknown): TaskAdSlotKey {
@@ -3301,17 +3522,6 @@ function sanitizeTaskAdSlot(raw: unknown): TaskAdSlotKey {
     return raw as TaskAdSlotKey;
   }
   return 'banner300x250';
-}
-
-function sanitizeQuizAdInterval(raw: unknown): 1 | 2 | 3 {
-  const num = Number(raw);
-  return num === 2 ? 2 : num === 3 ? 3 : 1;
-}
-
-function sanitizeQuizAdCount(raw: unknown): number {
-  const num = Number(raw);
-  if (!Number.isFinite(num)) return 1;
-  return Math.min(20, Math.max(0, Math.floor(num)));
 }
 
 export const DEFAULT_ADS_CONFIG: AdsConfig = {
@@ -3340,8 +3550,9 @@ export const DEFAULT_ADS_CONFIG: AdsConfig = {
   popunderCode: '',
   visibleBoxes: [...ALL_AD_BOX_KEYS],
   taskAdInterval: 2,
+  taskAdCount: 1,
   taskAdSlot: 'banner300x250',
-  quizAdInterval: 1,
+  quizAdInterval: 2,
   quizAdCount: 1
 };
 
@@ -3378,9 +3589,10 @@ export async function saveAdsConfigToFirestore(config: AdsConfig): Promise<AdsCo
   const enabled300x250 = Boolean(config.banner300x250Enabled ?? config.bannerEnabled);
   const visibleBoxes = sanitizeVisibleBoxes(config.visibleBoxes);
   const taskAdInterval = sanitizeTaskAdInterval(config.taskAdInterval);
+  const taskAdCount = sanitizeTaskAdCount(config.taskAdCount ?? config.quizAdCount);
   const taskAdSlot = sanitizeTaskAdSlot(config.taskAdSlot);
-  const quizAdInterval = sanitizeQuizAdInterval(config.quizAdInterval);
-  const quizAdCount = sanitizeQuizAdCount(config.quizAdCount);
+  const quizAdInterval = taskAdInterval;
+  const quizAdCount = taskAdCount;
 
   const payload = {
     id: 'adsConfig',
@@ -3409,6 +3621,7 @@ export async function saveAdsConfigToFirestore(config: AdsConfig): Promise<AdsCo
     popunderCode: sanitizeAdCode(config.popunderCode),
     visibleBoxes,
     taskAdInterval,
+    taskAdCount,
     taskAdSlot,
     quizAdInterval,
     quizAdCount,
@@ -3444,6 +3657,7 @@ export async function saveAdsConfigToFirestore(config: AdsConfig): Promise<AdsCo
       popunderCode: payload.popunderCode,
       visibleBoxes: payload.visibleBoxes,
       taskAdInterval: payload.taskAdInterval,
+      taskAdCount: payload.taskAdCount,
       taskAdSlot: payload.taskAdSlot,
       quizAdInterval: payload.quizAdInterval,
       quizAdCount: payload.quizAdCount,
@@ -3507,9 +3721,14 @@ export function subscribeAdsConfig(onUpdate: (config: AdsConfig) => void): () =>
         popunderCode: typeof data.popunderCode === 'string' ? data.popunderCode.slice(0, 20000) : '',
         visibleBoxes: sanitizeVisibleBoxes(data.visibleBoxes),
         taskAdInterval: sanitizeTaskAdInterval(data.taskAdInterval),
+        taskAdCount: sanitizeTaskAdCount(
+          typeof data.taskAdCount === 'number' ? data.taskAdCount : data.quizAdCount
+        ),
         taskAdSlot: sanitizeTaskAdSlot(data.taskAdSlot),
-        quizAdInterval: sanitizeQuizAdInterval(data.quizAdInterval),
-        quizAdCount: sanitizeQuizAdCount(data.quizAdCount),
+        quizAdInterval: sanitizeTaskAdInterval(data.taskAdInterval),
+        quizAdCount: sanitizeTaskAdCount(
+          typeof data.taskAdCount === 'number' ? data.taskAdCount : data.quizAdCount
+        ),
         updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
         updatedAtMs
       });

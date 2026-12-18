@@ -55,6 +55,8 @@ import {
   deleteFirestoreProduct,
   incrementFirestoreUserCoins,
   convertFirestoreUserCoins,
+  subscribeUserFavorites,
+  toggleUserFavorite,
   purchaseSpinPackAtomic,
   commitSpinTicketAtomic,
   settlePendingSpinAtomic,
@@ -306,6 +308,22 @@ export default function App() {
   const todayDateKeyRef = useRef<string>(todayDateKey);
   const dailyTaskCountersRef = useRef<DailyTaskCounters>(dailyTaskCounters);
   const taskAwardLockRef = useRef<boolean>(false);
+  const withdrawLockRef = useRef<boolean>(false);
+  const [favoriteProductIds, setFavoriteProductIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    const uid = currentUser?.id;
+    if (!uid) {
+      setFavoriteProductIds([]);
+      return;
+    }
+    const unsub = subscribeUserFavorites(
+      uid,
+      ids => setFavoriteProductIds(ids),
+      err => console.warn('Favorites listener error:', err)
+    );
+    return () => unsub();
+  }, [currentUser?.id]);
 
   // Synchronously capture referral parameter (?ref=... / #ref=...) BEFORE any auth listener fires.
   // Never triggers auto-login, session restore, or cross-account activation.
@@ -437,11 +455,23 @@ export default function App() {
     }
 
     const liveAdsConfig = adsConfigRef.current;
-    const interval = liveAdsConfig.taskAdInterval === 3 ? 3 : 2;
+    const interval =
+      liveAdsConfig.taskAdInterval === 1 ? 1 : liveAdsConfig.taskAdInterval === 3 ? 3 : 2;
+    const adCount = Math.max(
+      0,
+      Math.min(
+        20,
+        Math.floor(
+          typeof liveAdsConfig.taskAdCount === 'number'
+            ? liveAdsConfig.taskAdCount
+            : (liveAdsConfig.quizAdCount ?? 1)
+        )
+      )
+    );
     const adUnit = resolveTaskSubmissionAdUnit(liveAdsConfig);
-    if (nextCount >= interval && nextCount % interval === 0 && adUnit) {
+    if (adCount > 0 && nextCount >= interval && nextCount % interval === 0 && adUnit) {
       setTaskAdModalSource('task');
-      setTaskAdModalTotalCount(1);
+      setTaskAdModalTotalCount(adCount);
       setTaskAdModalOpen(true);
     }
   }, []);
@@ -458,12 +488,22 @@ export default function App() {
 
     const liveAdsConfig = adsConfigRef.current;
     const interval =
-      liveAdsConfig.quizAdInterval === 2 ? 2 : liveAdsConfig.quizAdInterval === 3 ? 3 : 1;
-    const quizCount = Math.max(0, Math.min(20, Math.floor(liveAdsConfig.quizAdCount ?? 1)));
+      liveAdsConfig.taskAdInterval === 1 ? 1 : liveAdsConfig.taskAdInterval === 3 ? 3 : 2;
+    const adCount = Math.max(
+      0,
+      Math.min(
+        20,
+        Math.floor(
+          typeof liveAdsConfig.taskAdCount === 'number'
+            ? liveAdsConfig.taskAdCount
+            : (liveAdsConfig.quizAdCount ?? 1)
+        )
+      )
+    );
     const adUnit = resolveTaskSubmissionAdUnit(liveAdsConfig);
-    if (quizCount > 0 && nextCount >= interval && nextCount % interval === 0 && adUnit) {
+    if (adCount > 0 && nextCount >= interval && nextCount % interval === 0 && adUnit) {
       setTaskAdModalSource('quiz');
-      setTaskAdModalTotalCount(quizCount);
+      setTaskAdModalTotalCount(adCount);
       setTaskAdModalOpen(true);
     }
   }, []);
@@ -1608,16 +1648,25 @@ export default function App() {
     showToast('আপনার অভিযোগ অ্যাডমিন প্যানেলে সফলভাবে জমা হয়েছে!');
   };
 
-  const handleWithdrawSuccess = async (tx: Transaction, req: WithdrawalRequest) => {
-    if (!currentUser || !auth.currentUser) return;
+  const handleWithdrawSuccess = async (
+    tx: Transaction,
+    req: WithdrawalRequest
+  ): Promise<{ ok: boolean; error?: string; feeAmount?: number; netAmount?: number; trxId?: string }> => {
+    if (!currentUser || !auth.currentUser) {
+      return { ok: false, error: 'টাকা উত্তোলন করতে আগে আপনার অ্যাকাউন্টে লগইন করুন!' };
+    }
+    if (withdrawLockRef.current) {
+      return { ok: false, error: 'একটি উত্তোলন রিকোয়েস্ট ইতিমধ্যে প্রসেসিং হচ্ছে, অনুগ্রহ করে অপেক্ষা করুন।' };
+    }
+    withdrawLockRef.current = true;
     try {
-      await submitAtomicWithdrawal({ ...req, userId: auth.currentUser.uid }, tx);
+      const result = await submitAtomicWithdrawal({ ...req, userId: auth.currentUser.uid }, tx);
 
       setNotifications(prev => [
         {
           id: 'notif-' + Date.now(),
           title: 'উত্তোলন রিকোয়েস্ট সফল!',
-          message: `আপনার ${tx.method} নম্বরে ৳${tx.amount} পাঠানোর আবেদন গৃহীত হয়েছে। TrxID: ${tx.trxId}`,
+          message: `আপনার ${tx.method} নম্বরে ৳${tx.amount} (৫% ফি: ৳${result.feeAmount.toFixed(2)}, নেট প্রাপ্য: ৳${result.netAmount.toFixed(2)}) পাঠানোর আবেদন গৃহীত হয়েছে। TrxID: ${result.trxId}`,
           time: 'এইমাত্র',
           type: 'withdrawal',
           read: false
@@ -1625,13 +1674,25 @@ export default function App() {
         ...prev
       ]);
 
-      showToast(`উত্তোলন রিকোয়েস্ট জমা হয়েছে! ৳${tx.amount} প্রসেসিং হচ্ছে।`);
+      showToast(
+        `উত্তোলন রিকোয়েস্ট জমা হয়েছে! নেট প্রাপ্য ৳${result.netAmount.toFixed(2)} (৫% ফি বাদে) প্রসেসিং হচ্ছে।`
+      );
+      return {
+        ok: true,
+        feeAmount: result.feeAmount,
+        netAmount: result.netAmount,
+        trxId: result.trxId
+      };
     } catch (err: unknown) {
       playSound('error');
-      const msg = err instanceof Error && err.message && !err.message.startsWith('{')
-        ? err.message
-        : 'উত্তোলন রিকোয়েস্ট সম্পন্ন করা যায়নি! ব্যালেন্স ও তথ্য যাচাই করুন।';
+      const msg =
+        err instanceof Error && err.message && !err.message.startsWith('{')
+          ? err.message
+          : 'উত্তোলন রিকোয়েস্ট সম্পন্ন করা যায়নি! ব্যালেন্স ও তথ্য যাচাই করুন।';
       showToast(msg);
+      return { ok: false, error: msg };
+    } finally {
+      withdrawLockRef.current = false;
     }
   };
 
@@ -1640,8 +1701,14 @@ export default function App() {
     if (!targetWdr || targetWdr.status !== 'pending') return;
     try {
       const trxId = targetWdr.trxId || 'BK' + Math.random().toString(36).substring(2, 9).toUpperCase();
-      await adminResolveWithdrawalAtomic(withdrawalId, 'approved', { trxId });
-      showToast(`উইথড্র রিকোয়েস্ট #${withdrawalId} সফলভাবে অনুমোদন করা হয়েছে!`);
+      const { amount, feeAmount, netAmount } = await adminResolveWithdrawalAtomic(
+        withdrawalId,
+        'approved',
+        { trxId }
+      );
+      showToast(
+        `উইথড্র রিকোয়েস্ট #${withdrawalId} অনুমোদিত! মোট ৳${amount} | ৫% ফি ৳${feeAmount.toFixed(2)} | নেট পেআউট ৳${netAmount.toFixed(2)}।`
+      );
     } catch (err: unknown) {
       playSound('error');
       const msg = err instanceof Error && err.message && !err.message.startsWith('{')
@@ -2010,7 +2077,8 @@ export default function App() {
   const awardTaskCoins = async (
     coinsWon: number,
     source: DailyTaskSource = 'math',
-    isCorrect = true
+    isCorrect = true,
+    attemptId?: string
   ): Promise<boolean> => {
     if (taskAwardLockRef.current) return false;
 
@@ -2053,7 +2121,8 @@ export default function App() {
             auth.currentUser.uid,
             source,
             nowKey,
-            isCorrect
+            isCorrect,
+            attemptId
           );
           dailyTaskCountersRef.current = nextCounters;
           setDailyTaskCounters(nextCounters);
@@ -2061,6 +2130,14 @@ export default function App() {
           return true;
         } catch (err: unknown) {
           playSound('error');
+          if (err instanceof Error && err.message === 'DUPLICATE_TASK_CLAIM') {
+            showToast(
+              language === 'bn'
+                ? 'এই টাস্কের কয়েন ইতিমধ্যে সংগ্রহ করা হয়েছে!'
+                : 'Coins for this task attempt have already been claimed!'
+            );
+            return false;
+          }
           if (err instanceof Error && err.message.startsWith('DAILY_LIMIT_REACHED:')) {
             const cappedCounters: DailyTaskCounters = {
               ...liveCounters,
@@ -2194,11 +2271,48 @@ export default function App() {
     playSound('click');
   };
 
-  const handleSelectTab = (tab: AppTab) => {
-    if (tab === 'analytics' && !currentUser) {
+  const handleToggleFavorite = async (product: Product) => {
+    if (!currentUser || !auth.currentUser) {
       setAuthModalMode('login');
       setAuthModalOpen(true);
-      showToast('প্রাইভেট ড্যাশবোর্ড ও ওয়ালেট দেখতে আগে লগইন করুন!');
+      showToast(
+        language === 'bn'
+          ? 'ফেভারিট সেভ করতে আগে আপনার অ্যাকাউন্টে লগইন করুন!'
+          : 'Please log in to save favorite products!'
+      );
+      return;
+    }
+    const isFav = favoriteProductIds.includes(product.id);
+    try {
+      const added = await toggleUserFavorite(auth.currentUser.uid, product.id, isFav);
+      showToast(
+        added
+          ? language === 'bn'
+            ? `'${product.title}' মাই ফেভারিটে যোগ হয়েছে!`
+            : `Added '${product.titleEn}' to My Favorites!`
+          : language === 'bn'
+            ? `'${product.title}' ফেভারিট থেকে সরানো হয়েছে।`
+            : `Removed '${product.titleEn}' from My Favorites.`
+      );
+    } catch {
+      playSound('error');
+      showToast(
+        language === 'bn'
+          ? 'ফেভারিট আপডেট করা যায়নি। আবার চেষ্টা করুন।'
+          : 'Could not update favorite. Please try again.'
+      );
+    }
+  };
+
+  const handleSelectTab = (tab: AppTab) => {
+    if ((tab === 'analytics' || tab === 'favorites') && !currentUser) {
+      setAuthModalMode('login');
+      setAuthModalOpen(true);
+      showToast(
+        tab === 'favorites'
+          ? 'মাই ফেভারিট দেখতে আগে লগইন করুন!'
+          : 'প্রাইভেট ড্যাশবোর্ড ও ওয়ালেট দেখতে আগে লগইন করুন!'
+      );
       return;
     }
     setActiveTab(tab);
@@ -2303,11 +2417,15 @@ export default function App() {
           />
         )}
 
-        {/* VIEW 2: RESELLING STORE (LIVE FIREBASE CATALOG) */}
-        {activeTab === 'resell' && (
+        {/* VIEW 2: RESELLING STORE & PER-USER MY FAVORITES */}
+        {(activeTab === 'resell' || activeTab === 'favorites') && (
           <div className="pt-0 pb-4">
             <ProductsSection
               products={products}
+              favoriteIds={favoriteProductIds}
+              onToggleFavorite={handleToggleFavorite}
+              favoritesOnly={activeTab === 'favorites'}
+              onBrowseAll={() => handleSelectTab('resell')}
               onSelectProductForOrder={prod => {
                 if (!currentUser) {
                   setAuthModalOpen(true);
@@ -2444,6 +2562,8 @@ export default function App() {
           onOpenRules={() => setRulesModalOpen(true)}
           onOpenPolicyPage={page => setPolicyModalPage(page)}
           onOpenSpinWin={() => setSpinModalOpen(true)}
+          onOpenFavorites={() => handleSelectTab('favorites')}
+          favoritesCount={favoriteProductIds.length}
           onLogout={handleLogout}
           onDeleteAccount={handleDeleteAccount}
           darkMode={darkMode}
@@ -2465,7 +2585,7 @@ export default function App() {
           coins={coins}
           balance={balance}
           onWinMathCoins={coinsWon => awardTaskCoins(coinsWon, 'math', true)}
-          onRecordAttempt={(isCorrect, coinsWon) => awardTaskCoins(coinsWon, 'math', isCorrect)}
+          onRecordAttempt={(isCorrect, coinsWon, attemptId) => awardTaskCoins(coinsWon, 'math', isCorrect, attemptId)}
           onConvertCoins={handleConvertCoins}
           onShowToast={showToast}
           onTaskSubmitted={handleTaskSubmitted}
@@ -2486,7 +2606,7 @@ export default function App() {
           coins={coins}
           balance={balance}
           onWinQuizCoins={coinsWon => awardTaskCoins(coinsWon, 'quiz', true)}
-          onRecordAttempt={(isCorrect, coinsWon) => awardTaskCoins(coinsWon, 'quiz', isCorrect)}
+          onRecordAttempt={(isCorrect, coinsWon, attemptId) => awardTaskCoins(coinsWon, 'quiz', isCorrect, attemptId)}
           onConvertCoins={handleConvertCoins}
           onShowToast={showToast}
           onTaskSubmitted={handleQuizSubmitted}
@@ -2512,7 +2632,7 @@ export default function App() {
           coins={coins}
           balance={balance}
           onWinCaptchaCoins={coinsWon => awardTaskCoins(coinsWon, 'captcha', true)}
-          onRecordAttempt={(isCorrect, coinsWon) => awardTaskCoins(coinsWon, 'captcha', isCorrect)}
+          onRecordAttempt={(isCorrect, coinsWon, attemptId) => awardTaskCoins(coinsWon, 'captcha', isCorrect, attemptId)}
           onConvertCoins={handleConvertCoins}
           onShowToast={showToast}
           onTaskSubmitted={handleTaskSubmitted}
@@ -2522,18 +2642,14 @@ export default function App() {
         />
       )}
 
-      {/* SUBMISSION-COUNTER TASK AD MODAL & QUIZ 1-PLAY AD MODAL */}
+      {/* SUBMISSION-COUNTER TASK & QUIZ AD MODAL */}
       {taskAdModalOpen && (
         <TaskSubmissionAdModal
           isOpen={taskAdModalOpen}
           onClose={() => setTaskAdModalOpen(false)}
           adsConfig={adsConfig}
           language={language}
-          totalAdsToShow={
-            taskAdModalSource === 'quiz'
-              ? Math.max(0, Math.min(20, Math.floor(taskAdModalTotalCount)))
-              : taskAdModalTotalCount
-          }
+          totalAdsToShow={Math.max(0, Math.min(20, Math.floor(taskAdModalTotalCount)))}
         />
       )}
 

@@ -10,7 +10,7 @@ interface CaptchaModalProps {
   coins: number;
   balance: number;
   onWinCaptchaCoins: (coinsWon: number) => Promise<boolean | void> | boolean | void;
-  onRecordAttempt?: (isCorrect: boolean, coinsWon: number) => Promise<boolean | void> | boolean | void;
+  onRecordAttempt?: (isCorrect: boolean, coinsWon: number, attemptId?: string) => Promise<boolean | void> | boolean | void;
   onConvertCoins: () => Promise<void> | void;
   onShowToast: (msg: string) => void;
   onTaskSubmitted?: () => void;
@@ -40,6 +40,9 @@ export const CaptchaModal: React.FC<CaptchaModalProps> = ({
   const [isProcessingReward, setIsProcessingReward] = useState(false);
   const isMountedRef = useRef(true);
   const submissionLockRef = useRef(false);
+  const createAttemptId = (cid: number) =>
+    `cap-${cid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const currentAttemptIdRef = useRef<string>(createAttemptId(challenge.id));
 
   const safeUsed = Math.max(0, Math.min(dailyLimit, Math.floor(dailyUsedCount)));
   const remainingToday = Math.max(0, dailyLimit - safeUsed);
@@ -76,8 +79,9 @@ export const CaptchaModal: React.FC<CaptchaModalProps> = ({
     setIsProcessingReward(true);
 
     try {
+      const attemptId = currentAttemptIdRef.current;
       const allowed = onRecordAttempt
-        ? await onRecordAttempt(isCorrect, isCorrect ? 20 : 0)
+        ? await onRecordAttempt(isCorrect, isCorrect ? 20 : 0, attemptId)
         : isCorrect
           ? await onWinCaptchaCoins(20)
           : true;
@@ -109,7 +113,9 @@ export const CaptchaModal: React.FC<CaptchaModalProps> = ({
             : 'Wrong selection! Penalty: skipped immediately to a brand new captcha.'
         });
       }
-      setChallenge(generateCaptchaChallenge());
+      const nextChallenge = generateCaptchaChallenge();
+      currentAttemptIdRef.current = createAttemptId(nextChallenge.id);
+      setChallenge(nextChallenge);
       onTaskSubmitted?.();
     } finally {
       submissionLockRef.current = false;
@@ -122,7 +128,9 @@ export const CaptchaModal: React.FC<CaptchaModalProps> = ({
   const handleRefreshCaptcha = () => {
     if (isProcessingReward || submissionLockRef.current || isLimitReached) return;
     playSound('click');
-    setChallenge(generateCaptchaChallenge());
+    const nextChallenge = generateCaptchaChallenge();
+    currentAttemptIdRef.current = createAttemptId(nextChallenge.id);
+    setChallenge(nextChallenge);
     setFeedback(null);
   };
 

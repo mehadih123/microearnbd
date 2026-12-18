@@ -10,7 +10,7 @@ interface QuizJobModalProps {
   coins: number;
   balance: number;
   onWinQuizCoins: (coinsWon: number) => Promise<boolean | void> | boolean | void;
-  onRecordAttempt?: (isCorrect: boolean, coinsWon: number) => Promise<boolean | void> | boolean | void;
+  onRecordAttempt?: (isCorrect: boolean, coinsWon: number, attemptId?: string) => Promise<boolean | void> | boolean | void;
   onConvertCoins: () => Promise<void> | void;
   onShowToast: (msg: string) => void;
   onTaskSubmitted?: () => void;
@@ -93,6 +93,16 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
   const loading = isExternallyManaged ? Boolean(externalLoading) : internalLoading;
   const errorMsg = isExternallyManaged ? externalError || null : internalError;
   const currentQuestion = queue[0] || null;
+  const attemptIdMapRef = useRef<{ qid: string; attemptId: string } | null>(null);
+  const getAttemptIdForQuestion = (qid: string) => {
+    if (!attemptIdMapRef.current || attemptIdMapRef.current.qid !== qid) {
+      attemptIdMapRef.current = {
+        qid,
+        attemptId: `quiz-${qid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+      };
+    }
+    return attemptIdMapRef.current.attemptId;
+  };
 
   const triggerRefetch = useCallback(() => {
     if (isExternallyManaged && onFetchQuestions) {
@@ -145,8 +155,9 @@ export const QuizJobModal: React.FC<QuizJobModalProps> = ({
     setIsProcessingReward(true);
 
     try {
+      const attemptId = getAttemptIdForQuestion(completedQuestionId);
       const allowed = onRecordAttempt
-        ? await onRecordAttempt(isCorrect, isCorrect ? rewardCoins : 0)
+        ? await onRecordAttempt(isCorrect, isCorrect ? rewardCoins : 0, attemptId)
         : isCorrect
           ? await onWinQuizCoins(rewardCoins)
           : true;

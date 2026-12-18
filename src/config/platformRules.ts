@@ -19,7 +19,7 @@ export interface PlatformRulesSnapshot {
   withdrawalFeePercent: number;
   withdrawalMethod: string;
   withdrawalProcessingTime: string;
-  defaultTaskAdInterval: 2 | 3;
+  defaultTaskAdInterval: 1 | 2 | 3;
   defaultQuizAdCount: number;
 }
 
@@ -41,7 +41,7 @@ export const PLATFORM_RULES: PlatformRulesSnapshot = {
   spinTicketCostBdt: 10,
   spinPrizeSlotsBdt: [5, 10, 15, 20],
   minWithdrawalBdt: 100,
-  withdrawalFeePercent: 0,
+  withdrawalFeePercent: 5,
   withdrawalMethod: 'bKash Personal',
   withdrawalProcessingTime: '15 minutes to 3 hours',
   defaultTaskAdInterval: 2,
@@ -50,6 +50,7 @@ export const PLATFORM_RULES: PlatformRulesSnapshot = {
 
 export interface LiveRuleOverrides {
   taskAdInterval?: number;
+  taskAdCount?: number;
   quizAdInterval?: number;
   quizAdCount?: number;
   platformFeePercent?: number;
@@ -109,21 +110,26 @@ export function buildPlatformRulesPromptSection(overrides?: LiveRuleOverrides): 
     1000,
     PLATFORM_RULES.spinTicketCostBdt
   );
-  const taskAdInterval = overrides?.taskAdInterval === 3 ? 3 : PLATFORM_RULES.defaultTaskAdInterval;
-  const quizAdInterval =
-    overrides?.quizAdInterval === 2 ? 2 : overrides?.quizAdInterval === 3 ? 3 : 1;
-  const quizAdCount = clampInt(
-    overrides?.quizAdCount,
+  const taskAdInterval =
+    overrides?.taskAdInterval === 1
+      ? 1
+      : overrides?.taskAdInterval === 3
+        ? 3
+        : overrides?.taskAdInterval === 2
+          ? 2
+          : PLATFORM_RULES.defaultTaskAdInterval;
+  const taskAdCount = clampInt(
+    overrides?.taskAdCount ?? overrides?.quizAdCount,
     0,
     20,
     PLATFORM_RULES.defaultQuizAdCount
   );
 
   const prizeSlotsText = PLATFORM_RULES.spinPrizeSlotsBdt.map(v => `৳${v}`).join(', ');
-  const quizAdNote =
-    quizAdCount === 0
-      ? 'Currently no popup ad is shown after playing Quiz (0 ads).'
-      : `After every ${quizAdInterval} quiz play(s), ${quizAdCount} ad(s) display sequentially (live configurable by Admin).`;
+  const taskAdNote =
+    taskAdCount === 0
+      ? 'Currently no popup ad is shown after tasks or quizzes (0 ads).'
+      : `Every ${taskAdInterval} submission(s), ${taskAdCount} ad(s) display sequentially (live configurable by Admin).`;
 
   return `=== VERIFIED MICROEARN BD PLATFORM KNOWLEDGE (LIVE RULE SYNC v${PLATFORM_RULES.version}) ===
 1. Getting Started & Zero Investment:
@@ -134,7 +140,7 @@ export function buildPlatformRulesPromptSection(overrides?: LiveRuleOverrides): 
    - **Math Task**: Easy addition problems → **+${coinReward} Coins** per right answer. Wrong answers skip immediately to a new problem.
    - **Quiz Job**: Straightforward Bengali general-knowledge MCQs → **+${coinReward} Coins** per right answer.
    - **Captcha Solving**: Easy 4-character matching button captcha → **+${coinReward} Coins** per right answer. Wrong selection skips immediately.
-   - **Ad Trigger Rules (Live)**: Math & Captcha show a task ad every **${taskAdInterval} submissions**. Quiz rule: ${quizAdNote}
+   - **Ad Trigger Rules (Live)**: Math, Captcha & Quiz follow the unified Admin rule: ${taskAdNote}
    - **Coin-to-BDT Conversion Rate**: Strictly **${coinsPerBdt.toLocaleString('en-US')} Coins = ৳1.00 BDT**. Logged-in members can convert anytime once coins reach ≥ ${coinsPerBdt.toLocaleString('en-US')}.
 3. Reselling Hub & Smart Escrow Protection:
    - Zero-investment wholesale reselling (accessible directly from the bottom navigation **Reselling / রিসেলিং** button and dashboard).
@@ -164,5 +170,5 @@ export function buildPlatformRulesPromptSection(overrides?: LiveRuleOverrides): 
    - Telegram channel: **${PLATFORM_RULES.telegramHandle}** (${PLATFORM_RULES.telegramUrl})
    - TikTok: **${PLATFORM_RULES.tiktokHandle}** (${PLATFORM_RULES.tiktokUrl})
    - **Password Reset**: Official password reset option straight to the verified email inbox.
-   - **Zero-Scam Rules**: MicroEarn BD **NEVER** asks for activation fees, withdrawal fees, passwords, or bKash PIN/OTP.`;
+   - **Zero-Scam Rules**: MicroEarn BD **NEVER** asks for activation fees, upfront/advance withdrawal fees, passwords, or bKash PIN/OTP (the standard ${PLATFORM_RULES.withdrawalFeePercent}% withdrawal service fee is deducted automatically from the requested payout amount).`;
 }

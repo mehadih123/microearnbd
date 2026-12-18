@@ -95,6 +95,7 @@ interface SupportContextPayload {
   activeJobsCount?: number;
   publishedProductsCount?: number;
   taskAdInterval?: number;
+  taskAdCount?: number;
   quizAdInterval?: number;
   quizAdCount?: number;
   platformFeePercent?: number;
@@ -517,6 +518,7 @@ function buildContextualSystemInstruction(context?: SupportContextPayload): stri
 
   const syncedRules = buildPlatformRulesPromptSection({
     taskAdInterval: context?.taskAdInterval,
+    taskAdCount: context?.taskAdCount,
     quizAdInterval: context?.quizAdInterval,
     quizAdCount: context?.quizAdCount,
     platformFeePercent: context?.platformFeePercent,

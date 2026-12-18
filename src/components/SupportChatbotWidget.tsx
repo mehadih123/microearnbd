@@ -960,13 +960,34 @@ const SupportChatbotWidgetInner: React.FC<SupportChatbotWidgetProps> = ({
         activeTab,
         activeJobsCount,
         publishedProductsCount,
-        taskAdInterval: adsConfig?.taskAdInterval === 3 ? 3 : PLATFORM_RULES.defaultTaskAdInterval,
+        taskAdInterval:
+          adsConfig?.taskAdInterval === 1
+            ? 1
+            : adsConfig?.taskAdInterval === 3
+              ? 3
+              : adsConfig?.taskAdInterval === 2
+                ? 2
+                : PLATFORM_RULES.defaultTaskAdInterval,
+        taskAdCount:
+          typeof adsConfig?.taskAdCount === 'number'
+            ? Math.max(0, Math.min(20, Math.floor(adsConfig.taskAdCount)))
+            : typeof adsConfig?.quizAdCount === 'number'
+              ? Math.max(0, Math.min(20, Math.floor(adsConfig.quizAdCount)))
+              : PLATFORM_RULES.defaultQuizAdCount,
         quizAdInterval:
-          adsConfig?.quizAdInterval === 2 ? 2 : adsConfig?.quizAdInterval === 3 ? 3 : 1,
+          adsConfig?.taskAdInterval === 1
+            ? 1
+            : adsConfig?.taskAdInterval === 3
+              ? 3
+              : adsConfig?.taskAdInterval === 2
+                ? 2
+                : PLATFORM_RULES.defaultTaskAdInterval,
         quizAdCount:
-          typeof adsConfig?.quizAdCount === 'number'
-            ? Math.max(0, Math.min(20, Math.floor(adsConfig.quizAdCount)))
-            : PLATFORM_RULES.defaultQuizAdCount,
+          typeof adsConfig?.taskAdCount === 'number'
+            ? Math.max(0, Math.min(20, Math.floor(adsConfig.taskAdCount)))
+            : typeof adsConfig?.quizAdCount === 'number'
+              ? Math.max(0, Math.min(20, Math.floor(adsConfig.quizAdCount)))
+              : PLATFORM_RULES.defaultQuizAdCount,
         platformFeePercent: PLATFORM_RULES.microJobVerificationFeePercent,
         referralBonusBdt: PLATFORM_RULES.referralBonusBdt,
         minWithdrawalBdt: PLATFORM_RULES.minWithdrawalBdt,

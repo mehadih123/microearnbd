@@ -1,5 +1,5 @@
 export type Language = 'bn' | 'en';
-export type AppTab = 'home' | 'resell' | 'microjobs' | 'analytics' | 'support';
+export type AppTab = 'home' | 'resell' | 'favorites' | 'microjobs' | 'analytics' | 'support';
 
 export interface UserAccount {
   id: string;
@@ -165,6 +165,9 @@ export interface WithdrawalRequest {
   date: string;
   status: 'pending' | 'approved' | 'rejected';
   trxId?: string;
+  feePercent?: number;
+  feeAmount?: number;
+  netAmount?: number;
   rejectReason?: string;
 }
 
@@ -273,7 +276,8 @@ export interface AdsConfig {
   popunderEnabled?: boolean;
   popunderCode?: string;
   visibleBoxes?: AdBoxKey[];
-  taskAdInterval?: 2 | 3;
+  taskAdInterval?: 1 | 2 | 3;
+  taskAdCount?: number;
   taskAdSlot?: TaskAdSlotKey;
   quizAdInterval?: 1 | 2 | 3;
   quizAdCount?: number;

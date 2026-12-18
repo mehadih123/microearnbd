@@ -10,7 +10,7 @@ interface MathTaskModalProps {
   coins: number;
   balance: number;
   onWinMathCoins: (coinsWon: number) => Promise<boolean | void> | boolean | void;
-  onRecordAttempt?: (isCorrect: boolean, coinsWon: number) => Promise<boolean | void> | boolean | void;
+  onRecordAttempt?: (isCorrect: boolean, coinsWon: number, attemptId?: string) => Promise<boolean | void> | boolean | void;
   onConvertCoins: () => Promise<void> | void;
   onShowToast: (msg: string) => void;
   onTaskSubmitted?: () => void;
@@ -41,6 +41,9 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
   const [isProcessingReward, setIsProcessingReward] = useState(false);
   const isMountedRef = useRef(true);
   const submissionLockRef = useRef(false);
+  const createAttemptId = (probId: number) =>
+    `math-${probId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const currentAttemptIdRef = useRef<string>(createAttemptId(problem.id));
 
   const safeUsed = Math.max(0, Math.min(dailyLimit, Math.floor(dailyUsedCount)));
   const remainingToday = Math.max(0, dailyLimit - safeUsed);
@@ -74,8 +77,9 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
     setIsProcessingReward(true);
 
     try {
+      const attemptId = currentAttemptIdRef.current;
       const allowed = onRecordAttempt
-        ? await onRecordAttempt(isCorrect, isCorrect ? 20 : 0)
+        ? await onRecordAttempt(isCorrect, isCorrect ? 20 : 0, attemptId)
         : isCorrect
           ? await onWinMathCoins(20)
           : true;
@@ -107,7 +111,9 @@ export const MathTaskModal: React.FC<MathTaskModalProps> = ({
             : 'Wrong answer! Penalty: skipped immediately to a brand new addition problem.'
         });
       }
-      setProblem(prev => generateAdditionProblem(prev.id));
+      const nextProb = generateAdditionProblem(problem.id);
+      currentAttemptIdRef.current = createAttemptId(nextProb.id);
+      setProblem(nextProb);
       setUserAnswer('');
       onTaskSubmitted?.();
     } finally {

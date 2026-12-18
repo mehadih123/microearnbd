@@ -27,7 +27,8 @@ import {
   Lock,
   Trash2,
   AlertTriangle,
-  KeyRound
+  KeyRound,
+  Heart
 } from 'lucide-react';
 import { UserAccount, Language, AppTab } from '../types';
 import { PolicyPageType } from './PolicyTrustModal';
@@ -53,6 +54,8 @@ interface SideDrawerProps {
   onOpenRules: () => void;
   onOpenPolicyPage: (page: PolicyPageType) => void;
   onOpenSpinWin?: () => void;
+  onOpenFavorites?: () => void;
+  favoritesCount?: number;
   onLogout: () => void;
   onDeleteAccount?: (password?: string) => Promise<void>;
   darkMode: boolean;
@@ -82,6 +85,8 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
   onOpenRules,
   onOpenPolicyPage,
   onOpenSpinWin,
+  onOpenFavorites,
+  favoritesCount = 0,
   onLogout,
   onDeleteAccount,
   darkMode,
@@ -343,6 +348,33 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                 <span>{isBn ? 'স্পিন & উইন হুইল' : 'Spin & Win Wheel'}</span>
               </div>
               <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+            </button>
+
+            <button
+              onClick={() => {
+                playSound('click');
+                onClose();
+                if (onOpenFavorites) onOpenFavorites();
+                else onSelectTab('favorites');
+              }}
+              className={`w-full min-h-[44px] flex items-center justify-between p-3 rounded-xl transition-colors cursor-pointer text-sm font-semibold ${
+                activeTab === 'favorites'
+                  ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-bold border border-rose-200/70 dark:border-rose-800/60'
+                  : 'hover:bg-slate-100 dark:hover:bg-slate-800/60 text-rose-600 dark:text-rose-400'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <Heart className={`w-4 h-4 text-rose-500 ${favoritesCount > 0 ? 'fill-rose-500' : ''}`} />
+                <span>{isBn ? 'মাই ফেভারিট' : 'My Favorites'}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {favoritesCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950/70 text-rose-600 dark:text-rose-300 text-[10px] font-bold tabular-nums">
+                    {favoritesCount}
+                  </span>
+                )}
+                <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+              </div>
             </button>
 
             <button

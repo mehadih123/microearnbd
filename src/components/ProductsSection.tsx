@@ -10,7 +10,8 @@ import {
   ShieldCheck,
   Eye,
   Download,
-  AlertTriangle
+  AlertTriangle,
+  Heart
 } from 'lucide-react';
 import { Product, Language } from '../types';
 import { playSound } from '../utils/audio';
@@ -21,6 +22,10 @@ interface ProductsSectionProps {
   onShowToast: (msg: string) => void;
   language?: Language;
   onClose?: () => void;
+  favoriteIds?: string[];
+  onToggleFavorite?: (product: Product) => void;
+  favoritesOnly?: boolean;
+  onBrowseAll?: () => void;
 }
 
 export const ProductsSection: React.FC<ProductsSectionProps> = ({
@@ -28,7 +33,11 @@ export const ProductsSection: React.FC<ProductsSectionProps> = ({
   onSelectProductForOrder,
   onShowToast,
   language = 'bn',
-  onClose
+  onClose,
+  favoriteIds = [],
+  onToggleFavorite,
+  favoritesOnly = false,
+  onBrowseAll
 }) => {
   const isBn = language === 'bn';
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -38,9 +47,14 @@ export const ProductsSection: React.FC<ProductsSectionProps> = ({
   const [downloadedId, setDownloadedId] = useState<string | null>(null);
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
 
+  const favoriteSet = new Set(favoriteIds);
+
   // Unified Filtering & Sorting (No Category Separation)
   const filteredProducts = products
     .filter((item) => {
+      if (favoritesOnly && !favoriteSet.has(item.id)) {
+        return false;
+      }
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
         return (
@@ -222,9 +236,15 @@ ${product.features.map(f => `• ${f}`).join('\n')}
       {onClose && (
         <div className="sticky top-[calc(60px+env(safe-area-inset-top,0px))] z-40 w-full bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3.5 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            <ShoppingBag className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            {favoritesOnly ? (
+              <Heart className="w-4 h-4 text-rose-500 fill-rose-500 shrink-0" />
+            ) : (
+              <ShoppingBag className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            )}
             <span className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-              {isBn ? 'রিসেলিং পণ্য শপ' : 'Reselling Store'}
+              {favoritesOnly
+                ? isBn ? 'মাই ফেভারিট' : 'My Favorites'
+                : isBn ? 'রিসেলিং পণ্য শপ' : 'Reselling Store'}
             </span>
           </div>
           <button
@@ -246,17 +266,33 @@ ${product.features.map(f => `• ${f}`).join('\n')}
         {/* Section Header */}
         <div className="flex flex-col gap-2.5 mb-4">
           <div>
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold uppercase tracking-wider mb-1.5">
-              <ShoppingBag className="w-3.5 h-3.5" />
-              {isBn ? 'রিসেলিং হাব ও হাই কমিশন' : 'Reseller Hub & High Commission'}
+            <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase tracking-wider mb-1.5 ${
+              favoritesOnly
+                ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+            }`}>
+              {favoritesOnly ? (
+                <Heart className="w-3.5 h-3.5 fill-current" />
+              ) : (
+                <ShoppingBag className="w-3.5 h-3.5" />
+              )}
+              {favoritesOnly
+                ? isBn ? 'আপনার সেভকৃত পণ্যসমূহ' : 'Your Saved Products'
+                : isBn ? 'রিসেলিং হাব ও হাই কমিশন' : 'Reseller Hub & High Commission'}
             </div>
             <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-              {isBn ? 'ট্রেন্ডিং পণ্য ও নিশ্চিত কমিশন' : 'Trending Products & Verified Commission'}
+              {favoritesOnly
+                ? isBn ? 'মাই ফেভারিট পণ্য' : 'My Favorite Products'
+                : isBn ? 'ট্রেন্ডিং পণ্য ও নিশ্চিত কমিশন' : 'Trending Products & Verified Commission'}
             </h2>
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              {isBn
-                ? 'ছবি ডাউনলোড ও বিবরণ কপি করে ফেসবুক, হোয়াটসঅ্যাপ বা টিকটকে শেয়ার করুন। প্রতিটি সফল অর্ডারে ২০০-৫০০৳ প্রফিট পান!'
-                : 'Download product photos & copy details to share on social media. Earn ৳200-৳500 per order!'}
+              {favoritesOnly
+                ? isBn
+                  ? 'এখানে শুধুমাত্র আপনার অ্যাকাউন্টে সেভ করা প্রিয় পণ্যগুলো দেখানো হচ্ছে। যেকোনো সময় হার্ট আইকনে ক্লিক করে যোগ বা বাদ দিতে পারবেন।'
+                  : 'Only products saved to your personal account appear here. Tap the heart icon anytime to add or remove items.'
+                : isBn
+                  ? 'ছবি ডাউনলোড ও বিবরণ কপি করে ফেসবুক, হোয়াটসঅ্যাপ বা টিকটকে শেয়ার করুন। প্রতিটি সফল অর্ডারে ২০০-৫০০৳ প্রফিট পান!'
+                  : 'Download product photos & copy details to share on social media. Earn ৳200-৳500 per order!'}
             </p>
           </div>
 
@@ -319,24 +355,48 @@ ${product.features.map(f => `• ${f}`).join('\n')}
         {/* Compact Products Grid or Empty Inventory State */}
         {filteredProducts.length === 0 ? (
           <div className="text-center py-14 px-5 glass-panel rounded-3xl border border-dashed border-slate-300 dark:border-slate-800 space-y-3.5 max-w-2xl mx-auto animate-in fade-in">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-100 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto shadow-inner">
-              <ShoppingBag className="w-7 h-7" />
+            <div className={`w-14 h-14 rounded-2xl flex items-center justify-center mx-auto shadow-inner ${
+              favoritesOnly
+                ? 'bg-rose-100 dark:bg-rose-950/70 text-rose-500 dark:text-rose-400'
+                : 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400'
+            }`}>
+              {favoritesOnly ? <Heart className="w-7 h-7" /> : <ShoppingBag className="w-7 h-7" />}
             </div>
             <div className="space-y-1.5">
               <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                {isBn ? 'বর্তমানে কোনো পণ্য তালিকায় নেই' : 'No Products Available in Store'}
+                {favoritesOnly
+                  ? isBn ? 'এখনো কোনো প্রিয় পণ্য সেভ করা হয়নি' : 'No Favorite Products Yet'
+                  : isBn ? 'বর্তমানে কোনো পণ্য তালিকায় নেই' : 'No Products Available in Store'}
               </h3>
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                {isBn
-                  ? 'স্টোরটি সম্পূর্ণ ফাঁকা শুরু হয়েছে। এডমিন প্যানেল থেকে বাংলা নাম, ইংরেজি নাম, হোলসেল মূল্য ও রিসেলার কমিশনসহ পণ্য যুক্ত করা হলে এখানে লাইভ প্রদর্শিত হবে।'
-                  : 'The product inventory starts empty. Products added via the Admin Panel with wholesale price and reseller commission will appear here.'}
+                {favoritesOnly
+                  ? isBn
+                    ? 'রিসেলিং শপে যেকোনো পণ্যের হার্ট (♥) আইকনে ট্যাপ করলে সেটি আপনার ব্যক্তিগত ফেভারিট তালিকায় সেভ হয়ে যাবে।'
+                    : 'Tap the heart icon on any product in the Reselling store to save it to your personal favorites.'
+                  : isBn
+                    ? 'স্টোরটি সম্পূর্ণ ফাঁকা শুরু হয়েছে। এডমিন প্যানেল থেকে বাংলা নাম, ইংরেজি নাম, হোলসেল মূল্য ও রিসেলার কমিশনসহ পণ্য যুক্ত করা হলে এখানে লাইভ প্রদর্শিত হবে।'
+                    : 'The product inventory starts empty. Products added via the Admin Panel with wholesale price and reseller commission will appear here.'}
               </p>
             </div>
             <div className="pt-1">
-              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                <span>অর্ডার করার সাথে সাথে এস্ক্রো কমিশন ট্র্যাকিং সক্রিয় হবে</span>
-              </div>
+              {favoritesOnly && onBrowseAll ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    onBrowseAll();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md cursor-pointer transition-colors"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  <span>{isBn ? 'রিসেলিং পণ্য ব্রাউজ করুন' : 'Browse Products'}</span>
+                </button>
+              ) : (
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                  <span>অর্ডার করার সাথে সাথে এস্ক্রো কমিশন ট্র্যাকিং সক্রিয় হবে</span>
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -345,6 +405,7 @@ ${product.features.map(f => `• ${f}`).join('\n')}
               const isCopied = copiedId === product.id;
               const isDownloading = downloadingId === product.id;
               const isDownloaded = downloadedId === product.id;
+              const isFavorited = favoriteSet.has(product.id);
 
               return (
                 <div
@@ -370,6 +431,35 @@ ${product.features.map(f => `• ${f}`).join('\n')}
                       <Sparkles className="w-2.5 h-2.5 text-amber-300 shrink-0" />
                       <span>{isBn ? `লাভ ৳${product.commission}` : `+৳${product.commission}`}</span>
                     </div>
+
+                    {/* Favorite Heart Toggle Button (Per-User Saved) */}
+                    {onToggleFavorite && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          playSound('click');
+                          onToggleFavorite(product);
+                        }}
+                        className={`absolute top-1.5 right-1.5 w-7 h-7 rounded-lg shadow-md flex items-center justify-center border transition-all cursor-pointer active:scale-90 ${
+                          isFavorited
+                            ? 'bg-rose-500 border-rose-400 text-white'
+                            : 'bg-white/95 dark:bg-slate-900/95 border-slate-200/80 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:text-rose-500'
+                        }`}
+                        title={
+                          isFavorited
+                            ? isBn ? 'ফেভারিট থেকে সরান' : 'Remove from Favorites'
+                            : isBn ? 'ফেভারিটে যোগ করুন' : 'Add to Favorites'
+                        }
+                        aria-label={
+                          isFavorited
+                            ? isBn ? 'ফেভারিট থেকে সরান' : 'Remove from Favorites'
+                            : isBn ? 'ফেভারিটে যোগ করুন' : 'Add to Favorites'
+                        }
+                      >
+                        <Heart className={`w-3.5 h-3.5 ${isFavorited ? 'fill-current' : ''}`} />
+                      </button>
+                    )}
 
                     {/* Product Image Download Button (Always Visible) */}
                     <button
@@ -533,6 +623,27 @@ ${product.features.map(f => `• ${f}`).join('\n')}
                   }}
                   className="absolute inset-0 w-full h-full object-cover"
                 />
+                {onToggleFavorite && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound('click');
+                      onToggleFavorite(quickViewProduct);
+                    }}
+                    className={`absolute top-2.5 right-2.5 px-2.5 py-1.5 rounded-xl text-xs font-bold shadow-lg border backdrop-blur-sm flex items-center gap-1.5 cursor-pointer transition-all ${
+                      favoriteSet.has(quickViewProduct.id)
+                        ? 'bg-rose-500 border-rose-400 text-white'
+                        : 'bg-white/95 dark:bg-slate-900/95 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-rose-500'
+                    }`}
+                  >
+                    <Heart className={`w-3.5 h-3.5 ${favoriteSet.has(quickViewProduct.id) ? 'fill-current' : ''}`} />
+                    <span>
+                      {favoriteSet.has(quickViewProduct.id)
+                        ? isBn ? 'ফেভারিটে আছে' : 'Saved'
+                        : isBn ? 'ফেভারিট' : 'Favorite'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={downloadingId === quickViewProduct.id}

@@ -257,21 +257,20 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       ? adsConfig.visibleBoxes
       : [...ALL_AD_BOX_KEYS]
   );
-  const [taskAdIntervalDraft, setTaskAdIntervalDraft] = useState<2 | 3>(
-    adsConfig.taskAdInterval === 3 ? 3 : 2
+  const [taskAdIntervalDraft, setTaskAdIntervalDraft] = useState<1 | 2 | 3>(
+    adsConfig.taskAdInterval === 1 ? 1 : adsConfig.taskAdInterval === 3 ? 3 : 2
   );
   const [taskAdSlotDraft, setTaskAdSlotDraft] = useState<TaskAdSlotKey>(
     adsConfig.taskAdSlot || 'banner300x250'
   );
-  const [quizAdIntervalDraft, setQuizAdIntervalDraft] = useState<1 | 2 | 3>(
-    adsConfig.quizAdInterval === 2 ? 2 : adsConfig.quizAdInterval === 3 ? 3 : 1
-  );
-  const [quizAdCountDraft, setQuizAdCountDraft] = useState<number>(
-    typeof adsConfig.quizAdCount === 'number' ? adsConfig.quizAdCount : 1
-  );
-  const [quizAdCountInput, setQuizAdCountInput] = useState<string>(
-    String(typeof adsConfig.quizAdCount === 'number' ? adsConfig.quizAdCount : 1)
-  );
+  const initialTaskAdCount =
+    typeof adsConfig.taskAdCount === 'number'
+      ? Math.max(0, Math.min(20, Math.floor(adsConfig.taskAdCount)))
+      : typeof adsConfig.quizAdCount === 'number'
+        ? Math.max(0, Math.min(20, Math.floor(adsConfig.quizAdCount)))
+        : 1;
+  const [taskAdCountDraft, setTaskAdCountDraft] = useState<number>(initialTaskAdCount);
+  const [taskAdCountInput, setTaskAdCountInput] = useState<string>(String(initialTaskAdCount));
 
   const [isSavingAds, setIsSavingAds] = useState<boolean>(false);
   const [isApplyingRule, setIsApplyingRule] = useState<boolean>(false);
@@ -325,28 +324,29 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       initialVisible.add('banner300x250');
     }
     setVisibleBoxesDraft(ALL_AD_BOX_KEYS.filter(k => initialVisible.has(k)));
-    setTaskAdIntervalDraft(adsConfig.taskAdInterval === 3 ? 3 : 2);
+    setTaskAdIntervalDraft(
+      adsConfig.taskAdInterval === 1 ? 1 : adsConfig.taskAdInterval === 3 ? 3 : 2
+    );
     setTaskAdSlotDraft(adsConfig.taskAdSlot || 'banner300x250');
-    const resolvedQuizInterval: 1 | 2 | 3 =
-      adsConfig.quizAdInterval === 2 ? 2 : adsConfig.quizAdInterval === 3 ? 3 : 1;
-    const resolvedQuizCount =
-      typeof adsConfig.quizAdCount === 'number'
-        ? Math.max(0, Math.min(20, Math.floor(adsConfig.quizAdCount)))
-        : 1;
-    setQuizAdIntervalDraft(resolvedQuizInterval);
-    setQuizAdCountDraft(resolvedQuizCount);
-    setQuizAdCountInput(String(resolvedQuizCount));
+    const resolvedTaskAdCount =
+      typeof adsConfig.taskAdCount === 'number'
+        ? Math.max(0, Math.min(20, Math.floor(adsConfig.taskAdCount)))
+        : typeof adsConfig.quizAdCount === 'number'
+          ? Math.max(0, Math.min(20, Math.floor(adsConfig.quizAdCount)))
+          : 1;
+    setTaskAdCountDraft(resolvedTaskAdCount);
+    setTaskAdCountInput(String(resolvedTaskAdCount));
   }, [isOpen, adsConfig]);
 
-  const parseDraftQuizCount = (): number => {
-    const parsed = Math.floor(Number(quizAdCountInput));
-    return quizAdCountInput.trim() !== '' && Number.isFinite(parsed)
+  const parseDraftTaskAdCount = (): number => {
+    const parsed = Math.floor(Number(taskAdCountInput));
+    return taskAdCountInput.trim() !== '' && Number.isFinite(parsed)
       ? Math.max(0, Math.min(20, parsed))
-      : Math.max(0, Math.min(20, Math.floor(Number(quizAdCountDraft) || 0)));
+      : Math.max(0, Math.min(20, Math.floor(Number(taskAdCountDraft) || 0)));
   };
 
   const buildAdsConfigFromDrafts = (
-    overrides?: Partial<Pick<AdsConfig, 'taskAdInterval' | 'taskAdSlot' | 'quizAdInterval' | 'quizAdCount'>>
+    overrides?: Partial<Pick<AdsConfig, 'taskAdInterval' | 'taskAdSlot' | 'taskAdCount'>>
   ): AdsConfig => {
     const trimmedUrl = smartLinkUrlDraft.trim();
     const validOrExistingUrl =
@@ -354,13 +354,12 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
         ? trimmedUrl
         : adsConfig.smartLinkUrl || '';
     const trimmed300x250 = banner300x250CodeDraft.trim();
-    const nextTaskInterval: 2 | 3 = overrides?.taskAdInterval ?? taskAdIntervalDraft;
+    const nextTaskInterval: 1 | 2 | 3 = overrides?.taskAdInterval ?? taskAdIntervalDraft;
     const nextTaskSlot: TaskAdSlotKey = overrides?.taskAdSlot ?? taskAdSlotDraft;
-    const nextQuizInterval: 1 | 2 | 3 = overrides?.quizAdInterval ?? quizAdIntervalDraft;
-    const nextQuizCount =
-      typeof overrides?.quizAdCount === 'number'
-        ? Math.max(0, Math.min(20, Math.floor(overrides.quizAdCount)))
-        : parseDraftQuizCount();
+    const nextTaskAdCount =
+      typeof overrides?.taskAdCount === 'number'
+        ? Math.max(0, Math.min(20, Math.floor(overrides.taskAdCount)))
+        : parseDraftTaskAdCount();
 
     return {
       adsEnabled: adsEnabledDraft,
@@ -388,9 +387,10 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       popunderCode: popunderCodeDraft.trim(),
       visibleBoxes: visibleBoxesDraft,
       taskAdInterval: nextTaskInterval,
+      taskAdCount: nextTaskAdCount,
       taskAdSlot: nextTaskSlot,
-      quizAdInterval: nextQuizInterval,
-      quizAdCount: nextQuizCount
+      quizAdInterval: nextTaskInterval,
+      quizAdCount: nextTaskAdCount
     };
   };
 
@@ -409,7 +409,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     }
 
     const nextConfig = buildAdsConfigFromDrafts();
-    const safeQuizCount = nextConfig.quizAdCount ?? 1;
+    const safeTaskAdCount = nextConfig.taskAdCount ?? 1;
 
     setIsSavingAds(true);
     try {
@@ -419,8 +419,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
         await saveAdsConfigToFirestore(nextConfig);
       }
       hasEditedAdsDraftsRef.current = false;
-      setQuizAdCountDraft(safeQuizCount);
-      setQuizAdCountInput(String(safeQuizCount));
+      setTaskAdCountDraft(safeTaskAdCount);
+      setTaskAdCountInput(String(safeTaskAdCount));
       playSound('success');
       setAdsNotice({
         text: 'অ্যাড সেটিংস সফলভাবে ক্লাউড স্টোরে সেভ হয়েছে এবং লাইভ সাইটে আপডেট হয়েছে! / Ads settings saved to Cloud Store & updated live!',
@@ -438,22 +438,20 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     }
   };
 
-  // Immediately persist Quiz / Task Ad Rule updates live without scrolling to the bottom Save button
+  // Immediately persist unified Task/Quiz Ad Rule updates live without scrolling to the bottom Save button
   const applyAdRuleLive = async (
-    overrides: Partial<Pick<AdsConfig, 'taskAdInterval' | 'taskAdSlot' | 'quizAdInterval' | 'quizAdCount'>>
+    overrides: Partial<Pick<AdsConfig, 'taskAdInterval' | 'taskAdSlot' | 'taskAdCount'>>
   ) => {
     const liveMergedConfig = buildAdsConfigFromDrafts(overrides);
-    const nextTaskInterval: 2 | 3 = liveMergedConfig.taskAdInterval === 3 ? 3 : 2;
+    const nextTaskInterval: 1 | 2 | 3 =
+      liveMergedConfig.taskAdInterval === 1 ? 1 : liveMergedConfig.taskAdInterval === 3 ? 3 : 2;
     const nextTaskSlot: TaskAdSlotKey = liveMergedConfig.taskAdSlot || 'banner300x250';
-    const nextQuizInterval: 1 | 2 | 3 =
-      liveMergedConfig.quizAdInterval === 2 ? 2 : liveMergedConfig.quizAdInterval === 3 ? 3 : 1;
-    const nextQuizCount = liveMergedConfig.quizAdCount ?? 1;
+    const nextTaskAdCount = liveMergedConfig.taskAdCount ?? 1;
 
     setTaskAdIntervalDraft(nextTaskInterval);
     setTaskAdSlotDraft(nextTaskSlot);
-    setQuizAdIntervalDraft(nextQuizInterval);
-    setQuizAdCountDraft(nextQuizCount);
-    setQuizAdCountInput(String(nextQuizCount));
+    setTaskAdCountDraft(nextTaskAdCount);
+    setTaskAdCountInput(String(nextTaskAdCount));
 
     setIsApplyingRule(true);
     setAdsNotice(null);
@@ -466,9 +464,10 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       hasEditedAdsDraftsRef.current = false;
       playSound('success');
       setAdsNotice({
-        text: !liveMergedConfig.adsEnabled && nextQuizCount > 0
-          ? `লাইভ আপডেট হয়েছে (প্রতি ${nextQuizInterval} বার পর ${nextQuizCount}টি অ্যাড) — তবে অ্যাড দেখাতে উপরের "সব অ্যাড চালু" (GLOBAL ON) চালু করুন।`
-          : `লাইভ আপডেট সম্পন্ন! কুইজ রুল: প্রতি ${nextQuizInterval} বার পর পর ${nextQuizCount === 0 ? 'বন্ধ (0)' : `${nextQuizCount}টি অ্যাড`}।`,
+        text:
+          !liveMergedConfig.adsEnabled && nextTaskAdCount > 0
+            ? `লাইভ আপডেট হয়েছে (প্রতি ${nextTaskInterval} বার পর ${nextTaskAdCount}টি অ্যাড) — তবে অ্যাড দেখাতে উপরের "সব অ্যাড চালু" (GLOBAL ON) চালু করুন।`
+            : `লাইভ আপডেট সম্পন্ন! প্রতি ${nextTaskInterval} বার পর পর → ${nextTaskAdCount === 0 ? 'বন্ধ (0)' : `${nextTaskAdCount}টি অ্যাড`}।`,
         isError: false
       });
     } catch (err: unknown) {
@@ -2508,7 +2507,23 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                         </div>
 
                         <div className="text-xs text-slate-400 flex items-center gap-3 flex-wrap">
-                          <span>পরিমাণ: <strong className="text-emerald-400 text-sm">৳{w.amount}</strong></span>
+                          {(() => {
+                            const feeAmt =
+                              typeof w.feeAmount === 'number'
+                                ? w.feeAmount
+                                : Number(((Number(w.amount || 0) * 5) / 100).toFixed(2));
+                            const netAmt =
+                              typeof w.netAmount === 'number'
+                                ? w.netAmount
+                                : Number((Number(w.amount || 0) - feeAmt).toFixed(2));
+                            return (
+                              <>
+                                <span>পরিমাণ: <strong className="text-white text-sm">৳{w.amount}</strong></span>
+                                <span>৫% ফি: <strong className="text-rose-400">৳{feeAmt.toFixed(2)}</strong></span>
+                                <span>নেট পেআউট: <strong className="text-emerald-400 text-sm">৳{netAmt.toFixed(2)}</strong></span>
+                              </>
+                            );
+                          })()}
                           <span>তারিখ: {w.date}</span>
                           {w.trxId && <span>TrxID: <strong className="font-mono text-indigo-300">{w.trxId}</strong></span>}
                         </div>
@@ -3452,8 +3467,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                 </form>
               )}
 
-              {/* Products Table or Empty Notice */}
-              {products.length === 0 ? (
+              {/* Products Table or Empty Notice (hidden while Add/Edit form is open) */}
+              {!isEditingProduct && (products.length === 0 ? (
                 <div className="text-center py-12 text-slate-400 bg-slate-800/40 rounded-2xl border border-dashed border-slate-700 p-6 space-y-2">
                   <ShoppingBag className="w-10 h-10 mx-auto text-purple-400 opacity-60" />
                   <h5 className="font-bold text-white text-sm">ইনভেন্টরি সম্পূর্ণ খালি</h5>
@@ -3517,7 +3532,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                   );
                   })}
                 </div>
-              )}
+              ))}
             </div>
           )}
 
@@ -4970,7 +4985,23 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                   {w.userName} • <span className="font-mono text-emerald-400">{w.accountNumber}</span>
                                 </div>
                                 <div className="text-xs text-slate-400 flex items-center gap-3 flex-wrap">
-                                  <span>পরিমাণ: <strong className="text-emerald-400">৳{w.amount}</strong></span>
+                                  {(() => {
+                                    const feeAmt =
+                                      typeof w.feeAmount === 'number'
+                                        ? w.feeAmount
+                                        : Number(((Number(w.amount || 0) * 5) / 100).toFixed(2));
+                                    const netAmt =
+                                      typeof w.netAmount === 'number'
+                                        ? w.netAmount
+                                        : Number((Number(w.amount || 0) - feeAmt).toFixed(2));
+                                    return (
+                                      <>
+                                        <span>পরিমাণ: <strong className="text-white">৳{w.amount}</strong></span>
+                                        <span>৫% ফি: <strong className="text-rose-400">৳{feeAmt.toFixed(2)}</strong></span>
+                                        <span>নেট পেআউট: <strong className="text-emerald-400">৳{netAmt.toFixed(2)}</strong></span>
+                                      </>
+                                    );
+                                  })()}
                                   <span>তারিখ: {w.date}</span>
                                   {w.trxId && <span>TrxID: <strong className="font-mono text-indigo-300">{w.trxId}</strong></span>}
                                   {w.rejectReason && <span className="text-rose-400">কারণ: {w.rejectReason}</span>}
@@ -5364,28 +5395,23 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
           {activeTab === 'ads_manager' && (
             <form onSubmit={handleSaveAdsSettings} className="space-y-5">
               {/* Header */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-violet-950/60 via-slate-900 to-fuchsia-950/50 border border-violet-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg">
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-2xl bg-violet-500/20 border border-violet-500/40 text-violet-300 flex items-center justify-center shrink-0">
-                    <Megaphone className="w-5 h-5" />
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-gradient-to-r from-violet-950/60 via-slate-900 to-fuchsia-950/50 border border-violet-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-violet-500/20 border border-violet-500/40 text-violet-300 flex items-center justify-center shrink-0">
+                    <Megaphone className="w-4 h-4" />
                   </div>
-                  <div>
-                    <h3 className="font-extrabold text-sm sm:text-base text-white flex items-center gap-2 flex-wrap">
-                      <span>অ্যাড ম্যানেজমেন্ট (Ads Manager)</span>
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
-                          adsEnabledDraft
-                            ? 'bg-emerald-500 text-slate-950'
-                            : 'bg-slate-700 text-slate-200'
-                        }`}
-                      >
-                        {adsEnabledDraft ? 'GLOBAL ON' : 'GLOBAL OFF'}
-                      </span>
-                    </h3>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      Firestore (<span className="font-mono text-violet-300">siteSettings/adsConfig</span>) এর মাধ্যমে রিডেপ্লয় ছাড়াই লাইভ অ্যাড নিয়ন্ত্রণ করুন
-                    </p>
-                  </div>
+                  <h3 className="font-extrabold text-sm sm:text-[15px] text-white flex items-center gap-2 flex-wrap">
+                    <span>অ্যাড ম্যানেজমেন্ট (Ads Manager)</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                        adsEnabledDraft
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-slate-700 text-slate-200'
+                      }`}
+                    >
+                      {adsEnabledDraft ? 'GLOBAL ON' : 'GLOBAL OFF'}
+                    </span>
+                  </h3>
                 </div>
 
                 {/* Global Enable / Disable Switch */}
@@ -5399,7 +5425,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                     setAdsEnabledDraft(prev => !prev);
                     setAdsNotice(null);
                   }}
-                  className={`px-4 py-2.5 rounded-xl border font-bold text-xs flex items-center gap-3 transition-all cursor-pointer shrink-0 ${
+                  className={`px-3.5 py-2 rounded-xl border font-bold text-xs flex items-center gap-2.5 transition-all cursor-pointer shrink-0 ${
                     adsEnabledDraft
                       ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
                       : 'bg-slate-800 border-slate-700 text-slate-300'
@@ -5407,59 +5433,114 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                 >
                   <span>{adsEnabledDraft ? 'সব অ্যাড চালু (Enabled)' : 'সব অ্যাড বন্ধ (Disabled)'}</span>
                   <span
-                    className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center ${
+                    className={`w-10 h-5 rounded-full p-0.5 transition-colors flex items-center ${
                       adsEnabledDraft ? 'bg-emerald-500 justify-end' : 'bg-slate-600 justify-start'
                     }`}
                   >
-                    <span className="w-5 h-5 rounded-full bg-white shadow" />
+                    <span className="w-4 h-4 rounded-full bg-white shadow" />
                   </span>
                 </button>
               </div>
 
-              {/* Math / Captcha Task Submission-Counter Ad Trigger + Dedicated Quiz 1-Play Custom Ad Rule */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-slate-800/75 border border-slate-700/80 space-y-4">
+              {/* Unified Task Submission Ad Trigger (Math, Captcha & Quiz) */}
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-800/75 border border-slate-700/80 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <h4 className="font-bold text-sm text-white">
-                      টাস্ক সাবমিশন অ্যাড ট্রিগার (Math &amp; Captcha)
-                    </h4>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      প্রথম সাবমিশনে কোনো অ্যাড আসবে না; নির্ধারিত ২ বা ৩ সাবমিশন পর পর ব্যানার অ্যাড কার্ড প্রদর্শিত হবে।
-                    </p>
-                  </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-violet-500/20 border border-violet-500/40 text-[11px] font-bold text-violet-200 self-start sm:self-center shrink-0">
-                    Every {taskAdIntervalDraft} Submissions
+                  <h4 className="font-bold text-sm text-white">
+                    টাস্ক সাবমিশন অ্যাড ট্রিগার (Math &amp; Captcha)
+                  </h4>
+                  <span className="px-2.5 py-1 rounded-lg bg-violet-500/20 border border-violet-500/40 text-[11px] font-bold text-violet-200 self-start sm:self-center shrink-0 tabular-nums">
+                    প্রতি {taskAdIntervalDraft} বার পর → {taskAdCountDraft === 0 ? 'বন্ধ (0)' : `${taskAdCountDraft}টি অ্যাড`}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {/* Interval Toggle (2 or 3) */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-slate-300">
-                      অ্যাড দেখানোর ব্যবধান (Submission Interval)
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {([2, 3] as const).map(val => {
-                        const selected = taskAdIntervalDraft === val;
-                        return (
-                          <button
-                            key={val}
-                            type="button"
-                            disabled={isApplyingRule}
-                            onClick={() => {
-                              playSound('click');
-                              void applyAdRuleLive({ taskAdInterval: val });
-                            }}
-                            className={`px-3 py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer disabled:opacity-60 ${
-                              selected
-                                ? 'bg-violet-600/30 border-violet-500 text-white shadow-sm'
-                                : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-                            }`}
-                          >
-                            {val === 2 ? 'প্রতি ২ বার পর পর' : 'প্রতি ৩ বার পর পর'}
-                          </button>
-                        );
-                      })}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+                  {/* Interval Toggle (1, 2, or 3) + Custom Ad Count */}
+                  <div className="space-y-2.5">
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-slate-300">
+                        অ্যাড দেখানোর ব্যবধান (Submission Interval)
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {([1, 2, 3] as const).map(val => {
+                          const selected = taskAdIntervalDraft === val;
+                          return (
+                            <button
+                              key={val}
+                              type="button"
+                              disabled={isApplyingRule}
+                              onClick={() => {
+                                playSound('click');
+                                void applyAdRuleLive({ taskAdInterval: val });
+                              }}
+                              className={`px-2 py-2.5 rounded-xl border text-[11px] sm:text-xs font-bold transition-all cursor-pointer disabled:opacity-60 ${
+                                selected
+                                  ? 'bg-violet-600/30 border-violet-500 text-white shadow-sm'
+                                  : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              {val === 1
+                                ? 'প্রতি ১ বার পর পর'
+                                : val === 2
+                                  ? 'প্রতি ২ বার পর পর'
+                                  : 'প্রতি ৩ বার পর পর'}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-slate-300">
+                        প্রতি {taskAdIntervalDraft} বার পর অ্যাড সংখ্যা (০–২০, ০ = বন্ধ)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={20}
+                          step={1}
+                          onWheel={e => e.currentTarget.blur()}
+                          value={taskAdCountInput}
+                          onChange={e => {
+                            const raw = e.target.value;
+                            hasEditedAdsDraftsRef.current = true;
+                            setTaskAdCountInput(raw);
+                            const parsed = Math.floor(Number(raw));
+                            if (raw.trim() !== '' && Number.isFinite(parsed)) {
+                              setTaskAdCountDraft(Math.max(0, Math.min(20, parsed)));
+                            }
+                            setAdsNotice(null);
+                          }}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const parsed = Math.floor(Number(taskAdCountInput));
+                              const safeCount =
+                                taskAdCountInput.trim() !== '' && Number.isFinite(parsed)
+                                  ? Math.max(0, Math.min(20, parsed))
+                                  : 0;
+                              void applyAdRuleLive({ taskAdCount: safeCount });
+                            }
+                          }}
+                          className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-900 border border-violet-500/50 focus:border-violet-400 text-xs sm:text-sm font-bold text-white outline-none font-mono tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          disabled={isApplyingRule}
+                          onClick={() => {
+                            const parsed = Math.floor(Number(taskAdCountInput));
+                            const safeCount =
+                              taskAdCountInput.trim() !== '' && Number.isFinite(parsed)
+                                ? Math.max(0, Math.min(20, parsed))
+                                : 0;
+                            void applyAdRuleLive({ taskAdCount: safeCount });
+                          }}
+                          className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-60 text-white text-xs font-bold transition-all cursor-pointer shrink-0"
+                        >
+                          {isApplyingRule ? 'আপডেট...' : 'প্রয়োগ করুন'}
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -5487,130 +5568,22 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                   </div>
                 </div>
 
-                {/* Dedicated Clean Quiz Ad Rule (Matching Interval Style + Instant Live Effect) */}
-                <div className="pt-3.5 border-t border-slate-700/70 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <h5 className="font-bold text-xs sm:text-sm text-amber-300">
-                        কুইজ অ্যাড রুল (Quiz Ad Rule)
-                      </h5>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        নির্বাচন বা প্রয়োগ করলেই তাৎক্ষণিক লাইভ কার্যকর হবে।
-                      </p>
-                    </div>
-                    <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-[11px] font-bold text-amber-200 self-start sm:self-center shrink-0 tabular-nums">
-                      প্রতি {quizAdIntervalDraft} বার পর → {quizAdCountDraft === 0 ? 'বন্ধ (0)' : `${quizAdCountDraft}টি অ্যাড`}
-                    </span>
+                {adsNotice && (
+                  <div
+                    className={`px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center gap-2 ${
+                      adsNotice.isError
+                        ? 'bg-rose-950/60 border-rose-700 text-rose-300'
+                        : 'bg-emerald-950/60 border-emerald-700 text-emerald-300'
+                    }`}
+                  >
+                    {adsNotice.isError ? (
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{adsNotice.text}</span>
                   </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
-                    {/* Quiz Frequency Selector (matches task interval style with প্রতি ১ বার পর পর) */}
-                    <div className="space-y-1.5">
-                      <label className="block text-xs font-semibold text-slate-300">
-                        অ্যাড দেখানোর ব্যবধান (Quiz Interval)
-                      </label>
-                      <div className="grid grid-cols-3 gap-2">
-                        {([1, 2, 3] as const).map(val => {
-                          const selected = quizAdIntervalDraft === val;
-                          return (
-                            <button
-                              key={val}
-                              type="button"
-                              disabled={isApplyingRule}
-                              onClick={() => {
-                                playSound('click');
-                                void applyAdRuleLive({ quizAdInterval: val });
-                              }}
-                              className={`px-2 py-2.5 rounded-xl border text-[11px] sm:text-xs font-bold transition-all cursor-pointer disabled:opacity-60 ${
-                                selected
-                                  ? 'bg-amber-600/30 border-amber-500 text-white shadow-sm'
-                                  : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-                              }`}
-                            >
-                              {val === 1
-                                ? 'প্রতি ১ বার পর পর'
-                                : val === 2
-                                  ? 'প্রতি ২ বার পর পর'
-                                  : 'প্রতি ৩ বার পর পর'}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Clean Custom Ad Count Input + Instant Apply */}
-                    <div className="space-y-1.5">
-                      <label className="block text-xs font-semibold text-slate-300">
-                        কাস্টম অ্যাড সংখ্যা (০–২০, ০ = বন্ধ)
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          min={0}
-                          max={20}
-                          step={1}
-                          onWheel={e => e.currentTarget.blur()}
-                          value={quizAdCountInput}
-                          onChange={e => {
-                            const raw = e.target.value;
-                            hasEditedAdsDraftsRef.current = true;
-                            setQuizAdCountInput(raw);
-                            const parsed = Math.floor(Number(raw));
-                            if (raw.trim() !== '' && Number.isFinite(parsed)) {
-                              setQuizAdCountDraft(Math.max(0, Math.min(20, parsed)));
-                            }
-                            setAdsNotice(null);
-                          }}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              const parsed = Math.floor(Number(quizAdCountInput));
-                              const safeCount =
-                                quizAdCountInput.trim() !== '' && Number.isFinite(parsed)
-                                  ? Math.max(0, Math.min(20, parsed))
-                                  : 0;
-                              void applyAdRuleLive({ quizAdCount: safeCount });
-                            }
-                          }}
-                          className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-slate-900 border border-amber-500/50 focus:border-amber-400 text-xs sm:text-sm font-bold text-white outline-none font-mono tabular-nums"
-                        />
-                        <button
-                          type="button"
-                          disabled={isApplyingRule}
-                          onClick={() => {
-                            const parsed = Math.floor(Number(quizAdCountInput));
-                            const safeCount =
-                              quizAdCountInput.trim() !== '' && Number.isFinite(parsed)
-                                ? Math.max(0, Math.min(20, parsed))
-                                : 0;
-                            void applyAdRuleLive({ quizAdCount: safeCount });
-                          }}
-                          className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 text-xs font-black transition-all cursor-pointer shrink-0"
-                        >
-                          {isApplyingRule ? 'আপডেট...' : 'প্রয়োগ করুন'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {adsNotice && (
-                    <div
-                      className={`px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center gap-2 ${
-                        adsNotice.isError
-                          ? 'bg-rose-950/60 border-rose-700 text-rose-300'
-                          : 'bg-emerald-950/60 border-emerald-700 text-emerald-300'
-                      }`}
-                    >
-                      {adsNotice.isError ? (
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      ) : (
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      <span>{adsNotice.text}</span>
-                    </div>
-                  )}
-                </div>
+                )}
               </div>
 
               {/* Add / Show & Remove / Hide Box Control Bar */}

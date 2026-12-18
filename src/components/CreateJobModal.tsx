@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { 
   X, 
   PlusCircle, 
@@ -19,7 +19,7 @@ import { PLATFORM_RULES } from '../config/platformRules';
 interface CreateJobModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmitJob: (job: MicroJob) => void;
+  onSubmitJob: (job: MicroJob) => Promise<void> | void;
   language: Language;
 }
 
@@ -57,6 +57,7 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [error, setError] = useState('');
+  const submitLockRef = useRef(false);
 
   const parsedReward = Number(rewardPerWorkerInput);
   const parsedWorkers = Number(workerCountInput);
@@ -85,8 +86,9 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
     return parts.length > 0 ? parts.join(' + ') : (isBn ? 'কাজের যথার্থ প্রমাণ' : 'Valid proof of work');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting || submitLockRef.current) return;
     setError('');
 
     if (!title.trim()) {
@@ -131,73 +133,86 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
       return;
     }
 
-    if (!trxId.trim() || trxId.length < 6) {
+    const normalizedTrxId = trxId.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (!normalizedTrxId || normalizedTrxId.length < 6) {
       setError(isBn ? 'সঠিক বিকাশ Transaction ID (TrxID) প্রদান করুন' : 'Provide a valid bKash Transaction ID');
       playSound('error');
       return;
     }
 
-      if (
-        !reqScreenshot &&
-        !reqUsername &&
-        !reqComment &&
-        !customProofNote.trim()
-      ) {
-        setError(
-          isBn
-            ? 'ওয়ার্কারের জন্য অন্তত একটি প্রমাণের ধরন নির্বাচন করুন বা কাস্টম প্রমাণ লিখুন'
-            : 'Please select at least one proof requirement or write a custom proof note'
-        );
-        playSound('error');
-        return;
-      }
+    if (
+      !reqScreenshot &&
+      !reqUsername &&
+      !reqComment &&
+      !customProofNote.trim()
+    ) {
+      setError(
+        isBn
+          ? 'ওয়ার্কারের জন্য অন্তত একটি প্রমাণের ধরন নির্বাচন করুন বা কাস্টম প্রমাণ লিখুন'
+          : 'Please select at least one proof requirement or write a custom proof note'
+      );
+      playSound('error');
+      return;
+    }
 
-      const selectedProofFields: Array<'screenshot' | 'username' | 'comment'> = [];
-      if (reqScreenshot) selectedProofFields.push('screenshot');
-      if (reqUsername) selectedProofFields.push('username');
-      if (reqComment) selectedProofFields.push('comment');
-      const cleanCustomProof = customProofNote.trim();
+    const selectedProofFields: Array<'screenshot' | 'username' | 'comment'> = [];
+    if (reqScreenshot) selectedProofFields.push('screenshot');
+    if (reqUsername) selectedProofFields.push('username');
+    if (reqComment) selectedProofFields.push('comment');
+    const cleanCustomProof = customProofNote.trim();
 
-      setIsSubmitting(true);
-      playSound('coin');
+    submitLockRef.current = true;
+    setIsSubmitting(true);
 
-      setTimeout(() => {
-        const instructions = instructionsText
-          .split('\n')
-          .map(l => l.trim())
-          .filter(l => l.length > 0);
+    try {
+      const instructions = instructionsText
+        .split('\n')
+        .map(l => l.trim())
+        .filter(l => l.length > 0);
 
-        const generatedProof = buildProofRequirementString();
+      const generatedProof = buildProofRequirementString();
 
-        const newJob: MicroJob = {
-          id: 'user-job-' + Date.now(),
-          title: title.trim(),
-          titleEn: title.trim(),
-          category: cleanCategory,
-          platform: cleanCategory,
-          reward: Number(rewardPerWorker),
-          estimatedTime,
-          completedSlots: 0,
-          totalSlots: Number(workerCount),
-          instructions: instructions.length > 0 ? instructions : [instructionsText.trim()],
-          proofPlaceholder: generatedProof,
-          proofFields: selectedProofFields,
-          ...(cleanCustomProof ? { customProofLabel: cleanCustomProof } : {}),
-          targetUrl: targetUrl || 'https://youtube.com',
-          isUserGenerated: true,
-          postedBy: senderPhone,
-          senderPhone: senderPhone.trim(),
-          paymentTrxId: trxId.trim().toUpperCase(),
-          totalBudget: totalPayable,
-          status: 'pending_admin_approval',
-          createdAt: isBn ? 'আজ, এইমাত্র' : 'Just now'
-        };
+      const newJob: MicroJob = {
+        id: 'user-job-' + Date.now(),
+        title: title.trim(),
+        titleEn: title.trim(),
+        category: cleanCategory,
+        platform: cleanCategory,
+        reward: Number(rewardPerWorker),
+        estimatedTime,
+        completedSlots: 0,
+        totalSlots: Number(workerCount),
+        instructions: instructions.length > 0 ? instructions : [instructionsText.trim()],
+        proofPlaceholder: generatedProof,
+        proofFields: selectedProofFields,
+        ...(cleanCustomProof ? { customProofLabel: cleanCustomProof } : {}),
+        targetUrl: targetUrl || 'https://youtube.com',
+        isUserGenerated: true,
+        postedBy: senderPhone,
+        senderPhone: senderPhone.trim(),
+        paymentTrxId: normalizedTrxId,
+        totalBudget: totalPayable,
+        status: 'pending_admin_approval',
+        createdAt: isBn ? 'আজ, এইমাত্র' : 'Just now'
+      };
 
-        onSubmitJob(newJob);
-        setIsSubmitting(false);
-        setIsSuccess(true);
-        playSound('success');
-      }, 1000);
+      await onSubmitJob(newJob);
+      setIsSuccess(true);
+      playSound('success');
+    } catch (err) {
+      playSound('error');
+      const rawMsg = err instanceof Error ? err.message : '';
+      const friendlyMsg =
+        rawMsg.includes('Transaction ID') || rawMsg.includes('ইতিমধ্যে') || rawMsg.includes('স্থগিত')
+          ? rawMsg
+          : isBn
+            ? 'জব সাবমিট করা যায়নি! অনুগ্রহ করে নতুন ও সঠিক TrxID দিয়ে আবার চেষ্টা করুন।'
+            : 'Could not submit job. Please verify your unique TrxID and try again.';
+      setError(friendlyMsg);
+    } finally {
+      submitLockRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   if (!isOpen) return null;

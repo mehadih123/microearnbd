@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Wallet,
   ArrowUpRight,
@@ -18,15 +18,19 @@ import {
   reauthenticateWithCredential,
   reauthenticateWithPopup
 } from 'firebase/auth';
-import { auth, googleProvider } from '../firebase';
+import { auth, googleProvider, normalizeTransactionId } from '../firebase';
 import { Transaction, WithdrawalRequest, UserAccount, Language } from '../types';
 import { playSound } from '../utils/audio';
+import { PLATFORM_RULES } from '../config/platformRules';
 
 interface WalletModalProps {
   balance: number;
   currentUser: UserAccount | null;
   onClose: () => void;
-  onWithdrawSuccess: (transaction: Transaction, request: WithdrawalRequest) => void;
+  onWithdrawSuccess: (
+    transaction: Transaction,
+    request: WithdrawalRequest
+  ) => Promise<{ ok: boolean; error?: string; feeAmount?: number; netAmount?: number; trxId?: string }>;
   language?: Language;
 }
 
@@ -48,8 +52,22 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   const [securityPassword, setSecurityPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [withdrawalReceipt, setWithdrawalReceipt] = useState<Transaction | null>(null);
+  const [withdrawalReceipt, setWithdrawalReceipt] = useState<{
+    tx: Transaction;
+    feePercent: number;
+    feeAmount: number;
+    netAmount: number;
+  } | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
+  const submitLockRef = useRef(false);
+
+  const feePercent = PLATFORM_RULES.withdrawalFeePercent; // 5%
+  const parsedAmountNum = (() => {
+    const n = Number(amount);
+    return amount.trim() !== '' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  })();
+  const previewFeeAmount = Number(((parsedAmountNum * feePercent) / 100).toFixed(2));
+  const previewNetAmount = Number((parsedAmountNum - previewFeeAmount).toFixed(2));
 
   const quickAmounts = [100, 250, 500, 1000, 2000];
 
@@ -123,9 +141,10 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     setStep(2);
   };
 
-  // STEP 2 CONFIRMATION: Strict Firebase Account Re-Authentication
+  // STEP 2 CONFIRMATION: Strict Firebase Account Re-Authentication + Atomic Transaction Lock
   const handleFinalConfirmWithdraw = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isProcessing || submitLockRef.current) return;
     setErrorMessage('');
 
     if (!currentUser || !auth.currentUser) {
@@ -138,6 +157,18 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       return;
     }
 
+    const numAmount = parseInt(amount, 10);
+    if (isNaN(numAmount) || numAmount < 100 || numAmount > balance) {
+      playSound('error');
+      setErrorMessage(
+        isBn
+          ? `অপর্যাপ্ত ব্যালেন্স বা অবৈধ পরিমাণ! আপনার বর্তমান ব্যালেন্স ৳${balance.toFixed(2)}`
+          : `Invalid amount or insufficient balance (৳${balance.toFixed(2)}).`
+      );
+      return;
+    }
+
+    submitLockRef.current = true;
     setIsProcessing(true);
 
     try {
@@ -149,7 +180,6 @@ export const WalletModal: React.FC<WalletModalProps> = ({
               ? 'ভুল পাসওয়ার্ড / পিন! নিরাপত্তার স্বার্থে সঠিক পাসওয়ার্ড দিন।'
               : 'Incorrect Password! Withdrawal strictly rejected.'
           );
-          setIsProcessing(false);
           return;
         }
         const credential = EmailAuthProvider.credential(auth.currentUser.email, securityPassword);
@@ -164,46 +194,89 @@ export const WalletModal: React.FC<WalletModalProps> = ({
           ? 'ভুল পাসওয়ার্ড বা যাচাই ব্যর্থ হয়েছে! নিরাপত্তার স্বার্থে টাকা উত্তোলন প্রত্যাখ্যান করা হয়েছে।'
           : 'Account verification failed! Withdrawal strictly rejected.'
       );
+      submitLockRef.current = false;
       setIsProcessing(false);
       return;
     }
 
-    const cleanNum = accountNumber.replace(/\D/g, '');
-    const numAmount = parseInt(amount, 10);
+    try {
+      const cleanNum = accountNumber.replace(/\D/g, '');
+      const calcFeeAmount = Number(((numAmount * feePercent) / 100).toFixed(2));
+      const calcNetAmount = Number((numAmount - calcFeeAmount).toFixed(2));
+      const generatedTrxId = normalizeTransactionId(
+        'BK' +
+          Date.now().toString(36).toUpperCase().slice(-5) +
+          Math.random().toString(36).substring(2, 6).toUpperCase()
+      );
+      const uniqueStamp = Date.now().toString(36).toUpperCase();
+      const reqId = `WDR-${uniqueStamp}-${Math.floor(100 + Math.random() * 900)}`;
+      const txId = `TX-WDR-${uniqueStamp}-${Math.floor(100 + Math.random() * 900)}`;
 
-    playSound('coin');
-    const generatedTrxId = 'BK' + Math.random().toString(36).substring(2, 9).toUpperCase();
+      const newTx: Transaction = {
+        id: txId,
+        type: 'withdrawal',
+        title: `${selectedGateway} ক্যাশ আউট (ব্যক্তিগত)`,
+        amount: numAmount,
+        date: 'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
+        status: 'pending',
+        method: selectedGateway,
+        account: cleanNum.slice(0, 5) + '***' + cleanNum.slice(-3),
+        trxId: generatedTrxId
+      };
 
-    const newTx: Transaction = {
-      id: 'TX-' + Math.floor(100000 + Math.random() * 900000),
-      type: 'withdrawal',
-      title: `${selectedGateway} ক্যাশ আউট (ব্যক্তিগত)`,
-      amount: numAmount,
-      date: 'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
-      status: 'pending',
-      method: selectedGateway,
-      account: cleanNum.slice(0, 5) + '***' + cleanNum.slice(-3),
-      trxId: generatedTrxId
-    };
+      const newReq: WithdrawalRequest = {
+        id: reqId,
+        userId: currentUser.id,
+        userName: currentUser.name,
+        userPhone: cleanNum,
+        method: selectedGateway,
+        accountType,
+        accountNumber: cleanNum,
+        amount: numAmount,
+        feePercent,
+        feeAmount: calcFeeAmount,
+        netAmount: calcNetAmount,
+        date: 'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
+        status: 'pending',
+        trxId: generatedTrxId
+      };
 
-    const newReq: WithdrawalRequest = {
-      id: 'WDR-' + Math.floor(1000 + Math.random() * 9000),
-      userId: currentUser.id,
-      userName: currentUser.name,
-      userPhone: cleanNum,
-      method: selectedGateway,
-      accountType,
-      accountNumber: cleanNum,
-      amount: numAmount,
-      date: 'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
-      status: 'pending',
-      trxId: generatedTrxId
-    };
+      const result = await onWithdrawSuccess(newTx, newReq);
+      if (!result || !result.ok) {
+        playSound('error');
+        setErrorMessage(
+          result?.error ||
+            (isBn
+              ? 'উত্তোলন রিকোয়েস্ট সম্পন্ন করা যায়নি! ব্যালেন্স যাচাই করে আবার চেষ্টা করুন।'
+              : 'Withdrawal request could not be completed. Please try again.')
+        );
+        return;
+      }
 
-    onWithdrawSuccess(newTx, newReq);
-    setIsProcessing(false);
-    setWithdrawalReceipt(newTx);
-    playSound('success');
+      playSound('coin');
+      setWithdrawalReceipt({
+        tx: {
+          ...newTx,
+          trxId: result.trxId || generatedTrxId
+        },
+        feePercent,
+        feeAmount: result.feeAmount ?? calcFeeAmount,
+        netAmount: result.netAmount ?? calcNetAmount
+      });
+      playSound('success');
+    } catch (err) {
+      playSound('error');
+      setErrorMessage(
+        err instanceof Error && err.message
+          ? err.message
+          : isBn
+            ? 'উত্তোলন রিকোয়েস্ট সম্পন্ন করা যায়নি!'
+            : 'Withdrawal request failed!'
+      );
+    } finally {
+      submitLockRef.current = false;
+      setIsProcessing(false);
+    }
   };
 
   return (
@@ -283,28 +356,36 @@ export const WalletModal: React.FC<WalletModalProps> = ({
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-left space-y-2 text-xs">
               <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-700/50">
                 <span className="text-slate-500">পেমেন্ট গেটওয়ে:</span>
-                <span className="font-bold text-slate-900 dark:text-white">{withdrawalReceipt.method}</span>
+                <span className="font-bold text-slate-900 dark:text-white">{withdrawalReceipt.tx.method}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-700/50">
                 <span className="text-slate-500">প্রাপক একাউন্ট:</span>
                 <span className="font-mono font-bold text-slate-900 dark:text-white">
-                  {withdrawalReceipt.account}
+                  {withdrawalReceipt.tx.account}
                 </span>
               </div>
               <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-700/50">
-                <span className="text-slate-500">পরিমাণ:</span>
-                <span className="font-extrabold text-emerald-600 dark:text-emerald-400">
-                  ৳{withdrawalReceipt.amount}
+                <span className="text-slate-500">উত্তোলনের পরিমাণ (Gross):</span>
+                <span className="font-bold text-slate-900 dark:text-white tabular-nums">
+                  ৳{withdrawalReceipt.tx.amount.toFixed(2)}
                 </span>
               </div>
               <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-700/50">
-                <span className="text-slate-500">সার্ভিস ফি:</span>
-                <span className="font-bold text-emerald-600 dark:text-emerald-400">৳০ (সম্পূর্ণ ফ্রি)</span>
+                <span className="text-slate-500">সার্ভিস ফি ({withdrawalReceipt.feePercent}%):</span>
+                <span className="font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                  -৳{withdrawalReceipt.feeAmount.toFixed(2)}
+                </span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-700/50">
+                <span className="text-slate-700 dark:text-slate-200 font-bold">বিকাশে প্রাপ্য (Net):</span>
+                <span className="font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  ৳{withdrawalReceipt.netAmount.toFixed(2)}
+                </span>
               </div>
               <div className="flex justify-between py-1">
                 <span className="text-slate-500">ট্র্যাকিং TrxID:</span>
                 <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
-                  {withdrawalReceipt.trxId}
+                  {withdrawalReceipt.tx.trxId}
                 </span>
               </div>
             </div>
@@ -333,8 +414,8 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 </div>
               </div>
               <div className="text-right">
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
-                  ০% চার্জ
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300">
+                  {isBn ? '৫% চার্জ' : `${feePercent}% Fee`}
                 </span>
                 <p className="text-[10px] text-slate-400 mt-1">মিনিমাম ৳১০০</p>
               </div>
@@ -360,8 +441,10 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 </div>
               </div>
               <div className="text-right">
-                <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">০% চার্জ</span>
-                <p className="text-[10px] text-slate-400">ইনস্ট্যান্ট</p>
+                <span className="text-xs font-black text-amber-600 dark:text-amber-400">
+                  {isBn ? '৫% চার্জ' : `${feePercent}% Fee`}
+                </span>
+                <p className="text-[10px] text-slate-400">{isBn ? 'দ্রুত পেআউট' : 'Fast payout'}</p>
               </div>
             </div>
 
@@ -435,6 +518,25 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                   </button>
                 )}
               </div>
+
+              {parsedAmountNum >= 100 && (
+                <div className="mt-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs space-y-1">
+                  <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                    <span>{isBn ? 'ব্যালেন্স থেকে কাটা হবে:' : 'Deducted from Balance:'}</span>
+                    <strong className="text-slate-800 dark:text-slate-100 tabular-nums">
+                      ৳{parsedAmountNum.toFixed(2)}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between text-rose-600 dark:text-rose-400">
+                    <span>{isBn ? `সার্ভিস চার্জ (${feePercent}%):` : `Service Fee (${feePercent}%):`}</span>
+                    <strong className="tabular-nums">-৳{previewFeeAmount.toFixed(2)}</strong>
+                  </div>
+                  <div className="flex justify-between pt-1 border-t border-slate-200 dark:border-slate-700 text-emerald-700 dark:text-emerald-400 font-bold">
+                    <span>{isBn ? 'আপনি বিকাশে পাবেন (Net):' : 'You Will Receive (Net):'}</span>
+                    <span className="tabular-nums">৳{previewNetAmount.toFixed(2)}</span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {errorMessage && (
@@ -464,14 +566,24 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 <strong className="font-mono text-slate-900 dark:text-white">{accountNumber}</strong>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">উত্তোলনের পরিমাণ:</span>
-                <strong className="text-base font-black text-pink-600 dark:text-pink-400">
-                  ৳{amount} BDT
+                <span className="text-slate-500">{isBn ? 'উত্তোলনের পরিমাণ (Gross):' : 'Requested Amount:'}</span>
+                <strong className="text-sm font-black text-slate-900 dark:text-white tabular-nums">
+                  ৳{parsedAmountNum.toFixed(2)} BDT
                 </strong>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">সার্ভিস চার্জ:</span>
-                <strong className="text-emerald-600 dark:text-emerald-400">৳০.০০ (ফ্রি)</strong>
+                <span className="text-slate-500">{isBn ? `সার্ভিস চার্জ (${feePercent}%):` : `Service Fee (${feePercent}%):`}</span>
+                <strong className="text-rose-600 dark:text-rose-400 tabular-nums">
+                  -৳{previewFeeAmount.toFixed(2)}
+                </strong>
+              </div>
+              <div className="flex justify-between pt-1.5 border-t border-slate-200 dark:border-slate-700">
+                <span className="font-bold text-slate-700 dark:text-slate-200">
+                  {isBn ? 'বিকাশে পাবেন (Net Payout):' : 'Net bKash Payout:'}
+                </span>
+                <strong className="text-base font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  ৳{previewNetAmount.toFixed(2)} BDT
+                </strong>
               </div>
             </div>
 

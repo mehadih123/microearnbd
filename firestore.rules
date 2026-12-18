@@ -261,7 +261,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'userId', 'userName', 'userPhone', 'method',
           'accountType', 'accountNumber', 'amount', 'date', 'status',
-          'trxId', 'rejectReason', 'createdAt', 'updatedAt'
+          'trxId', 'feePercent', 'feeAmount', 'netAmount', 'rejectReason',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.userId)
@@ -274,9 +275,52 @@ service cloud.firestore {
         && data.date is string && data.date.size() >= 1 && data.date.size() <= 80
         && data.status is string && data.status.size() <= 20 && data.status in ['pending', 'approved', 'rejected']
         && (!('trxId' in data) || (data.trxId is string && data.trxId.size() <= 64))
+        && (!('feePercent' in data) || (data.feePercent is number && data.feePercent == 5))
+        && (!('feeAmount' in data) || (data.feeAmount is number && data.feeAmount >= (data.amount * 0.05) - 0.02 && data.feeAmount <= (data.amount * 0.05) + 0.02))
+        && (!('netAmount' in data) || (data.netAmount is number && data.netAmount >= (data.amount * 0.95) - 0.02 && data.netAmount <= (data.amount * 0.95) + 0.02))
         && (!('rejectReason' in data) || (data.rejectReason is string && data.rejectReason.size() <= 300))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidFavorite(data) {
+      return data.keys().hasAll(['productId', 'userId', 'createdAt'])
+        && data.keys().hasOnly(['productId', 'userId', 'createdAt'])
+        && isValidId(data.productId)
+        && isValidId(data.userId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTaskClaim(data) {
+      return data.keys().hasAll(['id', 'userId', 'source', 'isCorrect', 'coinsAwarded', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'source', 'isCorrect', 'coinsAwarded', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.source is string && data.source.size() <= 16 && data.source in ['math', 'quiz', 'captcha']
+        && data.isCorrect is bool
+        && data.coinsAwarded is int
+        && ((data.isCorrect == true && data.coinsAwarded == 20) || (data.isCorrect == false && data.coinsAwarded == 0))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidJobClaim(data) {
+      return data.keys().hasAll(['jobId', 'userId', 'proofId', 'createdAt'])
+        && data.keys().hasOnly(['jobId', 'userId', 'proofId', 'createdAt'])
+        && isValidId(data.jobId)
+        && isValidId(data.userId)
+        && isValidId(data.proofId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUsedTransactionId(data) {
+      return data.keys().hasAll(['id', 'uid', 'source', 'refId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'uid', 'source', 'refId', 'createdAt'])
+        && isValidId(data.id)
+        && data.id.size() >= 4 && data.id.size() <= 64
+        && isValidId(data.uid)
+        && data.source is string && data.source.size() <= 24 && data.source in ['withdrawal', 'job_posting', 'task_proof', 'task_claim']
+        && isValidId(data.refId)
+        && data.createdAt is timestamp;
     }
 
     function isValidTaskProof(data) {
@@ -438,7 +482,7 @@ service cloud.firestore {
           'socialBarEnabled', 'socialBarCode',
           'popunderEnabled', 'popunderCode',
           'visibleBoxes',
-          'taskAdInterval', 'taskAdSlot', 'quizAdInterval', 'quizAdCount',
+          'taskAdInterval', 'taskAdCount', 'taskAdSlot', 'quizAdInterval', 'quizAdCount',
           'updatedBy', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -471,7 +515,8 @@ service cloud.firestore {
           data.visibleBoxes.size() <= 10 &&
           (data.visibleBoxes.size() == 0 || (data.visibleBoxes[0] is string && data.visibleBoxes[0].size() <= 32))
         ))
-        && (!('taskAdInterval' in data) || (data.taskAdInterval is int && data.taskAdInterval in [2, 3]))
+        && (!('taskAdInterval' in data) || (data.taskAdInterval is int && data.taskAdInterval in [1, 2, 3]))
+        && (!('taskAdCount' in data) || (data.taskAdCount is int && data.taskAdCount >= 0 && data.taskAdCount <= 20))
         && (!('taskAdSlot' in data) || (
           data.taskAdSlot is string &&
           data.taskAdSlot.size() <= 32 &&
@@ -834,6 +879,84 @@ service cloud.firestore {
 
         allow delete: if isVerifiedUser() && (isOwner(userId) || (isAdmin() && userId != request.auth.uid));
       }
+
+      // Subcollection: Per-User Saved Product Favorites
+      match /favorites/{productId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(productId)
+          && isOwner(userId);
+
+        allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(productId)
+          && isOwner(userId)
+          && isValidFavorite(incoming())
+          && incoming().userId == request.auth.uid
+          && incoming().productId == productId
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(productId)
+          && isOwner(userId);
+      }
+
+      // Subcollection: Idempotent Task Claim Lock (prevents duplicate coin claims per attempt)
+      match /taskClaims/{claimId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(claimId)
+          && (isOwner(userId) || isAdmin());
+
+        allow list: if false;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(claimId)
+          && isOwner(userId)
+          && isValidTaskClaim(incoming())
+          && incoming().id == claimId
+          && incoming().userId == request.auth.uid
+          && incoming().createdAt == request.time
+          && !exists(/databases/$(database)/documents/users/$(userId)/taskClaims/$(claimId))
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.isBlocked == false;
+
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // Subcollection: Idempotent Micro-Job Claim Lock (1 submission per user per job)
+      match /jobClaims/{jobId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(jobId)
+          && (isOwner(userId) || isAdmin());
+
+        allow list: if false;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(jobId)
+          && isOwner(userId)
+          && isValidJobClaim(incoming())
+          && incoming().jobId == jobId
+          && incoming().userId == request.auth.uid
+          && incoming().createdAt == request.time
+          && !exists(/databases/$(database)/documents/users/$(userId)/jobClaims/$(jobId))
+          && exists(/databases/$(database)/documents/jobs/$(jobId))
+          && existsAfter(/databases/$(database)/documents/proofs/$(incoming().proofId))
+          && getAfter(/databases/$(database)/documents/proofs/$(incoming().proofId)).data.workerId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/proofs/$(incoming().proofId)).data.jobId == jobId;
+
+        allow update: if false;
+        allow delete: if false;
+      }
     }
 
     // =========================================================================
@@ -897,7 +1020,10 @@ service cloud.firestore {
           (incoming().status == 'pending_admin_approval'
             && incoming().completedSlots == 0
             && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBlocked == false)
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBlocked == false
+            && (!('paymentTrxId' in incoming()) || incoming().paymentTrxId == ''
+                || (!exists(/databases/$(database)/documents/usedTransactionIds/$(incoming().paymentTrxId))
+                    && existsAfter(/databases/$(database)/documents/usedTransactionIds/$(incoming().paymentTrxId)))))
         );
 
       allow update: if isVerifiedUser()
@@ -1008,6 +1134,9 @@ service cloud.firestore {
         && incoming().id == withdrawalId
         && incoming().userId == request.auth.uid
         && incoming().status == 'pending'
+        && 'feePercent' in incoming()
+        && 'feeAmount' in incoming()
+        && 'netAmount' in incoming()
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
@@ -1016,7 +1145,10 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance
             <= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance - incoming().amount + 0.01
         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance
-            >= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance - incoming().amount - 0.01;
+            >= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance - incoming().amount - 0.01
+        && (!('trxId' in incoming()) || incoming().trxId == ''
+            || (!exists(/databases/$(database)/documents/usedTransactionIds/$(incoming().trxId))
+                && existsAfter(/databases/$(database)/documents/usedTransactionIds/$(incoming().trxId))));
 
       allow update: if isVerifiedUser()
         && isValidId(withdrawalId)
@@ -1064,7 +1196,9 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.status == 'active'
         && get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.completedSlots
             < get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.totalSlots
-        && incoming().reward == get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.reward;
+        && incoming().reward == get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.reward
+        && !exists(/databases/$(database)/documents/users/$(request.auth.uid)/jobClaims/$(incoming().jobId))
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/jobClaims/$(incoming().jobId));
 
       allow update: if isVerifiedUser()
         && isValidId(proofId)
@@ -1226,11 +1360,15 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.status == 'approved_auto'
             && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.payoutTransactionId == transactionId)
           ||
-          // 7. Atomic Task Coin Reward (+20 coins for Math / Quiz / Captcha)
+          // 7. Atomic Task Coin Reward (+20 coins for Math / Quiz / Captcha, strictly idempotent via taskClaims lock)
           (incoming().userId == request.auth.uid
             && incoming().type == 'coin_reward'
             && incoming().amount == 20
             && incoming().status == 'completed'
+            && 'refId' in incoming()
+            && !exists(/databases/$(database)/documents/users/$(request.auth.uid)/taskClaims/$(incoming().refId))
+            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/taskClaims/$(incoming().refId))
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/taskClaims/$(incoming().refId)).data.coinsAwarded == 20
             && exists(/databases/$(database)/documents/users/$(request.auth.uid))
             && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBlocked == false
             && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins
@@ -1443,7 +1581,7 @@ service cloud.firestore {
               'socialBarEnabled', 'socialBarCode',
               'popunderEnabled', 'popunderCode',
               'visibleBoxes',
-              'taskAdInterval', 'taskAdSlot', 'quizAdInterval', 'quizAdCount',
+              'taskAdInterval', 'taskAdCount', 'taskAdSlot', 'quizAdInterval', 'quizAdCount',
               'updatedBy', 'updatedAt'
             ]))
           ||
@@ -1654,6 +1792,24 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(keyId)
         && (existing().uid == request.auth.uid || isAdmin());
+    }
+
+    // =========================================================================
+    // COLLECTION 20: /usedTransactionIds/{trxKey} (Global Permanent TrxID Lock)
+    // =========================================================================
+    match /usedTransactionIds/{trxKey} {
+      allow get: if isSignedIn() && isValidId(trxKey);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(trxKey)
+        && trxKey.size() >= 4 && trxKey.size() <= 64
+        && !exists(/databases/$(database)/documents/usedTransactionIds/$(trxKey))
+        && isValidUsedTransactionId(incoming())
+        && incoming().id == trxKey
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
     }
   }
 }

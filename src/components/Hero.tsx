@@ -199,7 +199,7 @@ export const Hero: React.FC<HeroProps> = ({
               </span>
               <span className="flex items-center gap-1.5">
                 <CheckCircle className="w-4 h-4 text-emerald-500" />
-                {isBn ? 'বিকাশ পার্সোনালে ০% ফি' : '0% bKash Cashout Fee'}
+                {isBn ? 'বিকাশ পার্সোনালে দ্রুত ক্যাশআউট (৫% ফি)' : 'Fast bKash Payout (5% Fee)'}
               </span>
               <span className="flex items-center gap-1.5">
                 <CheckCircle className="w-4 h-4 text-emerald-500" />

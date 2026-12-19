@@ -10,9 +10,20 @@ import {
   Sparkles, 
   HelpCircle,
   Clock,
-  Users
+  Users,
+  Plus,
+  Trash2,
+  Image as ImageIcon,
+  Type,
+  Hash
 } from 'lucide-react';
-import { MicroJob, Language } from '../types';
+import { MicroJob, MicroJobProofItem, Language } from '../types';
+import { checkTransactionIdAlreadyUsed, normalizeTransactionId } from '../firebase';
+import {
+  detectProofFieldType,
+  getProofTypeBadgeLabel,
+  MAX_DYNAMIC_PROOFS_COUNT
+} from '../utils/proofHelpers';
 import { playSound } from '../utils/audio';
 import { PLATFORM_RULES } from '../config/platformRules';
 
@@ -40,11 +51,10 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
   // Custom instructions start completely empty with clean placeholders
   const [instructionsText, setInstructionsText] = useState('');
   
-  // Dynamic proof requirements selection
-  const [reqScreenshot, setReqScreenshot] = useState(true);
-  const [reqUsername, setReqUsername] = useState(true);
-  const [reqComment, setReqComment] = useState(false);
-  const [customProofNote, setCustomProofNote] = useState('');
+  // Dynamic Proof Builder rows
+  const [dynamicProofs, setDynamicProofs] = useState<Array<{ id: string; label: string }>>([
+    { id: 'proof-1', label: '' }
+  ]);
   
   // Budget & Worker calculations (Minimum enforced on submit; allow clearing inputs freely)
   const [rewardPerWorkerInput, setRewardPerWorkerInput] = useState<string>('2');
@@ -76,15 +86,46 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
 
   const currentMinReward = MIN_WORKER_REWARD;
 
-  // Compile full proof instructions from dynamic checkboxes + custom notes
-  const buildProofRequirementString = () => {
-    const parts: string[] = [];
-    if (reqScreenshot) parts.push(isBn ? 'কাজের চূড়ান্ত স্ক্রিনশট' : 'Task screenshot');
-    if (reqUsername) parts.push(isBn ? 'ইউজারনেম/চ্যানেল নাম' : 'Username / profile name');
-    if (reqComment) parts.push(isBn ? 'করা কমেন্ট/মন্তব্য' : 'Comment text');
-    if (customProofNote.trim()) parts.push(customProofNote.trim());
-    return parts.length > 0 ? parts.join(' + ') : (isBn ? 'কাজের যথার্থ প্রমাণ' : 'Valid proof of work');
+  const handleAddProofRow = () => {
+    if (dynamicProofs.length >= MAX_DYNAMIC_PROOFS_COUNT) {
+      playSound('error');
+      setError(
+        isBn
+          ? `সর্বোচ্চ ${MAX_DYNAMIC_PROOFS_COUNT}টি প্রুফ ফিল্ড যোগ করা যাবে।`
+          : `You can add up to ${MAX_DYNAMIC_PROOFS_COUNT} proof fields.`
+      );
+      return;
+    }
+    playSound('click');
+    setDynamicProofs(prev => [
+      ...prev,
+      { id: `proof-${Date.now().toString(36)}-${prev.length + 1}`, label: '' }
+    ]);
+    if (error) setError('');
   };
+
+  const handleRemoveProofRow = (id: string) => {
+    playSound('click');
+    setDynamicProofs(prev => (prev.length > 1 ? prev.filter(item => item.id !== id) : prev));
+  };
+
+  const handleProofLabelChange = (id: string, value: string) => {
+    setDynamicProofs(prev => prev.map(item => (item.id === id ? { ...item, label: value } : item)));
+    if (error) setError('');
+  };
+
+  const buildStructuredProofItems = (): MicroJobProofItem[] =>
+    dynamicProofs
+      .map((item, idx) => {
+        const label = item.label.trim().slice(0, 200);
+        if (!label) return null;
+        return {
+          id: item.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || `proof-${idx + 1}`,
+          label,
+          type: detectProofFieldType(label)
+        };
+      })
+      .filter((x): x is MicroJobProofItem => x !== null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -133,44 +174,58 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
       return;
     }
 
-    const normalizedTrxId = trxId.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    const normalizedTrxId = normalizeTransactionId(trxId);
     if (!normalizedTrxId || normalizedTrxId.length < 6) {
       setError(isBn ? 'সঠিক বিকাশ Transaction ID (TrxID) প্রদান করুন' : 'Provide a valid bKash Transaction ID');
       playSound('error');
       return;
     }
 
-    if (
-      !reqScreenshot &&
-      !reqUsername &&
-      !reqComment &&
-      !customProofNote.trim()
-    ) {
+    const structuredProofs = buildStructuredProofItems();
+    if (structuredProofs.length === 0) {
       setError(
         isBn
-          ? 'ওয়ার্কারের জন্য অন্তত একটি প্রমাণের ধরন নির্বাচন করুন বা কাস্টম প্রমাণ লিখুন'
-          : 'Please select at least one proof requirement or write a custom proof note'
+          ? 'অনুগ্রহ করে অন্তত একটি প্রয়োজনীয় প্রুভ ফিল্ড লিখুন (যেমন: কাজের স্ক্রিনশট / ইউজারনেম)।'
+          : 'Please add at least one required proof field (e.g. screenshot or username).'
       );
       playSound('error');
       return;
     }
 
-    const selectedProofFields: Array<'screenshot' | 'username' | 'comment'> = [];
-    if (reqScreenshot) selectedProofFields.push('screenshot');
-    if (reqUsername) selectedProofFields.push('username');
-    if (reqComment) selectedProofFields.push('comment');
-    const cleanCustomProof = customProofNote.trim();
+    // Derive legacy proofFields keys for backward compatibility
+    const legacyFieldsSet = new Set<'screenshot' | 'username' | 'trxId' | 'comment'>();
+    for (const item of structuredProofs) {
+      if (item.type === 'image') legacyFieldsSet.add('screenshot');
+      else if (item.type === 'trxId') legacyFieldsSet.add('trxId');
+      else legacyFieldsSet.add('username');
+    }
+    const selectedProofFields = Array.from(legacyFieldsSet).slice(0, 4);
 
     submitLockRef.current = true;
     setIsSubmitting(true);
 
     try {
+      // Immediate client-side duplicate TrxID check (paired with atomic Firestore transaction lock)
+      const isTrxUsed = await checkTransactionIdAlreadyUsed(normalizedTrxId);
+      if (isTrxUsed) {
+        playSound('error');
+        setError(
+          isBn
+            ? 'এই Transaction ID (TrxID) ইতিমধ্যে ব্যবহৃত হয়েছে! অনুগ্রহ করে নতুন ও সঠিক TrxID দিন।'
+            : 'This Transaction ID (TrxID) has already been used! Please enter a new unique TrxID.'
+        );
+        return;
+      }
+
       const instructions = instructionsText
         .split('\n')
         .map(l => l.trim())
         .filter(l => l.length > 0);
 
-      const generatedProof = buildProofRequirementString();
+      const generatedProof = structuredProofs
+        .map(p => p.label)
+        .join(' + ')
+        .slice(0, 240);
 
       const newJob: MicroJob = {
         id: 'user-job-' + Date.now(),
@@ -185,7 +240,7 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
         instructions: instructions.length > 0 ? instructions : [instructionsText.trim()],
         proofPlaceholder: generatedProof,
         proofFields: selectedProofFields,
-        ...(cleanCustomProof ? { customProofLabel: cleanCustomProof } : {}),
+        requiredProofs: structuredProofs,
         targetUrl: targetUrl || 'https://youtube.com',
         isUserGenerated: true,
         postedBy: senderPhone,
@@ -369,61 +424,92 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
               />
             </div>
 
-            {/* Dynamic Proof Requirements Selection */}
-            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <label className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200">
-                  {isBn ? 'প্রয়োজনীয় প্রমাণের তালিকা (Proof Requirements) *' : 'Proof Requirements *'}
-                </label>
-                <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold">
-                  {isBn ? 'স্বয়ংক্রিয় প্রুফ ফিল্ড যুক্ত হবে' : 'Auto appends proof fields'}
-                </span>
+            {/* Dynamic Proof Builder */}
+            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <label className="block text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200">
+                    {isBn ? 'প্রয়োজনীয় প্রুভ জমা দিন *' : 'Required Proofs *'}
+                  </label>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                    {isBn
+                      ? 'ওয়ার্কারকে কী প্রমাণ দিতে হবে তা লিখুন — স্ক্রিনশট/ছবি বা টেক্সট ইনপুট স্বয়ংক্রিয়ভাবে যুক্ত হবে।'
+                      : 'Add proof prompts — screenshot/image uploads and text inputs are detected automatically.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddProofRow}
+                  className="shrink-0 min-h-[34px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 shadow-sm cursor-pointer transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'এড প্রুভ' : 'Add Proof'}</span>
+                </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs sm:text-sm">
-                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={reqScreenshot}
-                    onChange={(e) => setReqScreenshot(e.target.checked)}
-                    className="accent-emerald-600 w-4 h-4 rounded"
-                  />
-                  <span className="text-slate-700 dark:text-slate-300 font-medium">{isBn ? 'স্ক্রিনশট প্রমাণ' : 'Screenshot'}</span>
-                </label>
-                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={reqUsername}
-                    onChange={(e) => setReqUsername(e.target.checked)}
-                    className="accent-emerald-600 w-4 h-4 rounded"
-                  />
-                  <span className="text-slate-700 dark:text-slate-300 font-medium">{isBn ? 'ইউজারনেম / আইডি' : 'Username/ID'}</span>
-                </label>
-                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={reqComment}
-                    onChange={(e) => setReqComment(e.target.checked)}
-                    className="accent-emerald-600 w-4 h-4 rounded"
-                  />
-                  <span className="text-slate-700 dark:text-slate-300 font-medium">{isBn ? 'মন্তব্য / রিভিউ টেক্সট' : 'Comment/Review'}</span>
-                </label>
-              </div>
-
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  {isBn
-                    ? 'অতিরিক্ত কাস্টম প্রমাণ (ঐচ্ছিক)'
-                    : 'Extra Custom Proof (Optional)'}
-                </label>
-                <input
-                  type="text"
-                  maxLength={250}
-                  value={customProofNote}
-                  onChange={(e) => setCustomProofNote(e.target.value)}
-                  placeholder={isBn ? 'যেমন: আপনার প্রোফাইল লিংক বা জিমেইল আইডি দিন...' : 'e.g. Paste your profile link or email address...'}
-                  className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500"
-                />
+              <div className="space-y-2">
+                {dynamicProofs.map((item, idx) => {
+                  const detectedType = detectProofFieldType(item.label);
+                  const badgeText = getProofTypeBadgeLabel(detectedType, isBn);
+                  return (
+                    <div
+                      key={item.id}
+                      className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                          {isBn ? `প্রুভ #${idx + 1}` : `Proof #${idx + 1}`}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                              detectedType === 'image'
+                                ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-950/70 dark:text-cyan-300'
+                                : detectedType === 'trxId'
+                                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                                  : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            {detectedType === 'image' ? (
+                              <ImageIcon className="w-3 h-3" />
+                            ) : detectedType === 'trxId' ? (
+                              <Hash className="w-3 h-3" />
+                            ) : (
+                              <Type className="w-3 h-3" />
+                            )}
+                            <span>{badgeText}</span>
+                          </span>
+                          {dynamicProofs.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveProofRow(item.id)}
+                              className="p-1 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer"
+                              aria-label="প্রুভ মুছুন"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <input
+                        type="text"
+                        maxLength={200}
+                        value={item.label}
+                        onChange={(e) => handleProofLabelChange(item.id, e.target.value)}
+                        placeholder={
+                          isBn
+                            ? idx === 0
+                              ? 'যেমন: সাবস্ক্রাইব করার স্ক্রিনশট দিন'
+                              : 'যেমন: আপনার ইউজারনেম / প্রোফাইল লিংক'
+                            : idx === 0
+                              ? 'e.g. Upload screenshot after subscribing'
+                              : 'e.g. Your username or profile link'
+                        }
+                        className="w-full min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -560,7 +646,7 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
                 ) : (
                   <>
                     <PlusCircle className="w-4 h-4" />
-                    <span>{isBn ? `পেমেন্ট সম্পন্ন ও সাবমিট (৳${totalPayable.toFixed(2)})` : `Submit Job (৳${totalPayable.toFixed(2)})`}</span>
+                    <span>{isBn ? 'পেমেন্ট সম্পন্ন ও সাবমিট' : 'Submit Job'}</span>
                   </>
                 )}
               </button>

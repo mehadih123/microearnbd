@@ -350,6 +350,10 @@
         "proofFields": {
           "type": "array"
         },
+        "requiredProofs": {
+          "type": "array",
+          "description": "Dynamic list of required proof fields ({ id, label, type: 'image' | 'text' | 'trxId' })."
+        },
         "customProofLabel": {
           "type": "string",
           "maxLength": 250
@@ -709,6 +713,14 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1000
+        },
+        "proofEntries": {
+          "type": "array",
+          "description": "Structured text/TrxID proof entries ({ label, type, value })."
+        },
+        "proofImages": {
+          "type": "array",
+          "description": "Uploaded proof screenshots ({ label, dataUrl })."
         },
         "submittedAt": {
           "type": "string",

@@ -51,8 +51,10 @@ import {
   AdBoxKey,
   TaskAdSlotKey,
   AiSupportProvider,
-  AiSupportAdminConfig
+  AiSupportAdminConfig,
+  MicroJobProofItem
 } from './types';
+import { buildDeterministicProofId } from './utils/proofHelpers';
 import {
   computeDeviceFingerprintHash,
   detectAutomationOrBotIndicators,
@@ -1124,10 +1126,68 @@ export function normalizeTransactionId(raw: string | undefined | null): string {
     .slice(0, 64);
 }
 
-function extractProofTrxId(proofText: string): string {
-  const match = proofText.match(/\[TrxId\]\s*:\s*([^\n\r]+)/i);
-  if (!match || !match[1]) return '';
-  return normalizeTransactionId(match[1]);
+function extractProofTrxIds(
+  proofText: string,
+  proofEntries?: TaskProofSubmission['proofEntries']
+): string[] {
+  const seen = new Set<string>();
+
+  if (Array.isArray(proofEntries)) {
+    for (const entry of proofEntries) {
+      if (entry && entry.type === 'trxId' && typeof entry.value === 'string') {
+        const normalized = normalizeTransactionId(entry.value);
+        if (normalized.length >= 4) {
+          seen.add(normalized);
+        }
+      }
+    }
+  }
+
+  const lineMatches = (proofText || '').matchAll(/\[(?:trx\s*id|transaction\s*id|লেনদেন\s*trxid|ট্রানজেকশন[^\]]*)\]\s*:\s*([^\n\r]+)/gi);
+  for (const m of lineMatches) {
+    if (m[1]) {
+      const normalized = normalizeTransactionId(m[1]);
+      if (normalized.length >= 4) {
+        seen.add(normalized);
+      }
+    }
+  }
+
+  return Array.from(seen).slice(0, 4);
+}
+
+/**
+ * Client-side pre-check against the global permanent TrxID lock collection.
+ * Always paired with an atomic server-side Firestore transaction check on write.
+ */
+export async function checkTransactionIdAlreadyUsed(rawTrxId: string): Promise<boolean> {
+  const normalized = normalizeTransactionId(rawTrxId);
+  if (!normalized || normalized.length < 4 || !auth.currentUser) {
+    return false;
+  }
+  try {
+    const snap = await getDoc(doc(db, 'usedTransactionIds', normalized));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeRequiredProofs(raw: unknown): MicroJobProofItem[] {
+  if (!Array.isArray(raw)) return [];
+  const result: MicroJobProofItem[] = [];
+  for (let i = 0; i < raw.length && result.length < 8; i++) {
+    const item = raw[i] as Partial<MicroJobProofItem> | undefined;
+    if (!item || typeof item.label !== 'string') continue;
+    const label = truncateStr(item.label, 200);
+    if (!label) continue;
+    const type: MicroJobProofItem['type'] =
+      item.type === 'image' ? 'image' : item.type === 'trxId' ? 'trxId' : 'text';
+    const rawId = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `proof-${result.length + 1}`;
+    const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || `proof-${result.length + 1}`;
+    result.push({ id: safeId, label, type });
+  }
+  return result;
 }
 
 export function subscribeUserFavorites(
@@ -2170,15 +2230,33 @@ export async function adminResolveWithdrawalAtomic(
   );
   const refundTxRef = doc(db, 'transactions', refundTxId);
 
+  const adminUid = sanitizeId(assertAuthorizedAdmin().uid);
+  const customApproveTrxId = extra?.trxId ? normalizeTransactionId(extra.trxId) : '';
+  const customTrxRef =
+    status === 'approved' && customApproveTrxId.length >= 4
+      ? doc(db, 'usedTransactionIds', customApproveTrxId)
+      : null;
+
   try {
     return await runTransaction(db, async transaction => {
       const wdrSnap = await transaction.get(withdrawalRef);
+      const customTrxSnap = customTrxRef ? await transaction.get(customTrxRef) : null;
       if (!wdrSnap.exists()) {
         throw new Error('উইথড্রয়াল রিকোয়েস্ট পাওয়া যায়নি!');
       }
       const wdrData = wdrSnap.data();
       if (wdrData.status !== 'pending') {
         throw new Error('এই উইথড্রয়াল রিকোয়েস্টটি ইতিমধ্যে প্রসেস করা হয়েছে!');
+      }
+
+      const existingTrxId = normalizeTransactionId(String(wdrData.trxId || ''));
+      if (
+        customTrxRef &&
+        customApproveTrxId !== existingTrxId &&
+        customTrxSnap &&
+        customTrxSnap.exists()
+      ) {
+        throw new Error('এই Transaction ID (TrxID) ইতিমধ্যে ব্যবহৃত হয়েছে! অনুগ্রহ করে নতুন ও সঠিক TrxID দিন।');
       }
 
       const targetUid = sanitizeId(String(wdrData.userId || ''));
@@ -2223,17 +2301,35 @@ export async function adminResolveWithdrawalAtomic(
         transaction.set(refundTxRef, refundTxPayload);
       }
 
+      if (customTrxRef && customApproveTrxId !== existingTrxId) {
+        transaction.set(customTrxRef, {
+          id: customApproveTrxId,
+          uid: adminUid,
+          source: 'withdrawal',
+          refId: id,
+          createdAt: serverTimestamp()
+        });
+      }
+
       const updates: Record<string, unknown> = {
         status,
         updatedAt: serverTimestamp()
       };
-      if (extra?.trxId) updates.trxId = truncateStr(extra.trxId, 64);
+      if (customApproveTrxId) updates.trxId = customApproveTrxId;
       if (extra?.rejectReason) updates.rejectReason = truncateStr(extra.rejectReason, 300);
 
       transaction.update(withdrawalRef, updates);
       return { userId: targetUid, amount, feeAmount, netAmount };
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Transaction ID') ||
+        error.message.includes('ইতিমধ্যে') ||
+        error.message.includes('পাওয়া যায়নি'))
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -2293,6 +2389,7 @@ export async function createFirestoreMicroJob(job: MicroJob, authorId: string): 
         )
       ).slice(0, 4)
     : [];
+  const safeRequiredProofs = sanitizeRequiredProofs(job.requiredProofs);
   const safeCustomProofLabel = job.customProofLabel ? truncateStr(job.customProofLabel, 250) : '';
 
   if (job.titleEn) payload.titleEn = truncateStr(job.titleEn, 240);
@@ -2304,6 +2401,7 @@ export async function createFirestoreMicroJob(job: MicroJob, authorId: string): 
     payload.totalBudget = Math.max(0, Number(job.totalBudget.toFixed(2)));
   }
   if (safeProofFields.length > 0) payload.proofFields = safeProofFields;
+  if (safeRequiredProofs.length > 0) payload.requiredProofs = safeRequiredProofs;
   if (safeCustomProofLabel) payload.customProofLabel = safeCustomProofLabel;
 
   try {
@@ -2379,7 +2477,7 @@ export async function adminDeleteAllFirestoreJobs(): Promise<number> {
 export async function createFirestoreTaskProof(
   proof: TaskProofSubmission,
   submitterUserId: string
-): Promise<{ verifiedReward: number; verifiedJobTitle: string }> {
+): Promise<{ proofId: string; verifiedReward: number; verifiedJobTitle: string }> {
   const fbUser = auth.currentUser;
   if (!fbUser) {
     throw new Error('কাজের প্রমাণ জমা দিতে আগে লগইন করুন!');
@@ -2389,23 +2487,64 @@ export async function createFirestoreTaskProof(
     throw new Error('অননুমোদিত প্রুফ সাবমিশন!');
   }
 
-  const id = sanitizeId(proof.id);
   const jobId = sanitizeId(proof.jobId);
-  const path = `proofs/${id}`;
+  // Deterministic proof document ID guarantees at most ONE submission per (jobId, userId)
+  const deterministicId = sanitizeId(buildDeterministicProofId(jobId, authUid));
+  const path = `proofs/${deterministicId}`;
   const userRef = doc(db, 'users', authUid);
   const jobRef = doc(db, 'jobs', jobId);
-  const proofRef = doc(db, 'proofs', id);
+  const proofRef = doc(db, 'proofs', deterministicId);
   const jobClaimRef = doc(db, 'users', authUid, 'jobClaims', jobId);
-  const proofTrxId = extractProofTrxId(proof.proofText || '');
-  const usedTrxRef =
-    proofTrxId.length >= 4 ? doc(db, 'usedTransactionIds', proofTrxId) : null;
+
+  const safeEntries = Array.isArray(proof.proofEntries)
+    ? proof.proofEntries
+        .filter(e => e && typeof e.label === 'string' && typeof e.value === 'string' && e.value.trim().length > 0)
+        .slice(0, 8)
+        .map(e => ({
+          label: truncateStr(e.label, 200, 'প্রমাণ'),
+          type: (e.type === 'image' ? 'image' : e.type === 'trxId' ? 'trxId' : 'text') as
+            | 'image'
+            | 'text'
+            | 'trxId',
+          value: truncateStr(
+            e.type === 'trxId' ? normalizeTransactionId(e.value) : e.value,
+            600,
+            'Submitted'
+          )
+        }))
+    : [];
+
+  const safeImages = Array.isArray(proof.proofImages)
+    ? proof.proofImages
+        .filter(
+          img =>
+            img &&
+            typeof img.dataUrl === 'string' &&
+            img.dataUrl.length >= 10 &&
+            img.dataUrl.length <= 220000 &&
+            (/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(img.dataUrl) ||
+              /^https?:\/\//i.test(img.dataUrl))
+        )
+        .slice(0, 4)
+        .map(img => ({
+          label: truncateStr(img.label, 200, 'স্ক্রিনশট'),
+          dataUrl: img.dataUrl
+        }))
+    : [];
+
+  const extractedTrxIds = extractProofTrxIds(proof.proofText || '', safeEntries);
+  const usedTrxRefs = extractedTrxIds.map(trx => ({
+    trx,
+    ref: doc(db, 'usedTransactionIds', trx)
+  }));
 
   try {
     return await runTransaction(db, async transaction => {
       const userSnap = await transaction.get(userRef);
       const jobSnap = await transaction.get(jobRef);
+      const existingProofSnap = await transaction.get(proofRef);
       const jobClaimSnap = await transaction.get(jobClaimRef);
-      const usedTrxSnap = usedTrxRef ? await transaction.get(usedTrxRef) : null;
+      const usedTrxSnaps = await Promise.all(usedTrxRefs.map(item => transaction.get(item.ref)));
 
       if (!userSnap.exists()) {
         throw new Error('USER_NOT_FOUND');
@@ -2416,11 +2555,17 @@ export async function createFirestoreTaskProof(
       if (!jobSnap.exists() || jobSnap.data().status !== 'active') {
         throw new Error('এই মাইক্রো-টাস্কটি বর্তমানে সক্রিয় নেই।');
       }
-      if (jobClaimSnap.exists()) {
-        throw new Error('আপনি ইতিমধ্যে এই মাইক্রো-জবে প্রুফ জমা দিয়েছেন!');
+      if (existingProofSnap.exists() || jobClaimSnap.exists()) {
+        throw new Error(
+          'আপনি ইতিমধ্যে এই মাইক্রো-জবে প্রুফ জমা দিয়েছেন! একই অ্যাকাউন্ট থেকে দ্বিতীয়বার জমা দেওয়া যাবে না।'
+        );
       }
-      if (usedTrxSnap && usedTrxSnap.exists()) {
-        throw new Error('এই Transaction ID (TrxID) ইতিমধ্যে ব্যবহৃত হয়েছে! অনুগ্রহ করে নতুন ও সঠিক TrxID দিন।');
+      for (let i = 0; i < usedTrxSnaps.length; i++) {
+        if (usedTrxSnaps[i].exists()) {
+          throw new Error(
+            `এই Transaction ID (${usedTrxRefs[i].trx}) ইতিমধ্যে ব্যবহৃত হয়েছে! অনুগ্রহ করে নতুন ও সঠিক TrxID দিন।`
+          );
+        }
       }
 
       const jobData = jobSnap.data();
@@ -2437,12 +2582,12 @@ export async function createFirestoreTaskProof(
         'টাস্ক'
       );
 
-      if (usedTrxRef) {
-        transaction.set(usedTrxRef, {
-          id: proofTrxId,
+      for (const item of usedTrxRefs) {
+        transaction.set(item.ref, {
+          id: item.trx,
           uid: authUid,
           source: 'task_proof',
-          refId: id,
+          refId: deterministicId,
           createdAt: serverTimestamp()
         });
       }
@@ -2450,12 +2595,12 @@ export async function createFirestoreTaskProof(
       transaction.set(jobClaimRef, {
         jobId,
         userId: authUid,
-        proofId: id,
+        proofId: deterministicId,
         createdAt: serverTimestamp()
       });
 
-      transaction.set(proofRef, {
-        id,
+      const proofDocPayload: Record<string, unknown> = {
+        id: deterministicId,
         jobId,
         jobTitle: verifiedJobTitle,
         workerId: authUid,
@@ -2469,14 +2614,21 @@ export async function createFirestoreTaskProof(
         archived: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
-      });
+      };
+      if (safeEntries.length > 0) proofDocPayload.proofEntries = safeEntries;
+      if (safeImages.length > 0) proofDocPayload.proofImages = safeImages;
 
-      return { verifiedReward, verifiedJobTitle };
+      transaction.set(proofRef, proofDocPayload);
+
+      return { proofId: deterministicId, verifiedReward, verifiedJobTitle };
     });
   } catch (error) {
     if (
       error instanceof Error &&
-      (error.message.includes('ইতিমধ্যে') ||
+      (error.message.includes('Transaction ID') ||
+        error.message.includes('TrxID') ||
+        error.message.includes('দ্বিতীয়বার') ||
+        error.message.includes('ইতিমধ্যে') ||
         error.message.includes('সক্রিয় নেই') ||
         error.message.includes('সকল স্লট') ||
         error.message.includes('স্থগিত থাকায়') ||
@@ -2630,8 +2782,15 @@ export async function adminRejectTaskProofAtomic(proofId: string): Promise<void>
       if (proofData.status !== 'pending') {
         throw new Error('ইতিমধ্যে রিভিউকৃত সাবমিশন পরিবর্তন করা যাবে না!');
       }
+      const archivedAt = truncateStr(
+        'আজ, ' + new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
+        80,
+        'আজ'
+      );
       transaction.update(proofRef, {
         status: 'rejected',
+        archived: true,
+        archivedAt,
         updatedAt: serverTimestamp()
       });
     });
@@ -2772,6 +2931,7 @@ export async function createFirestoreUserJobWithTx(
         )
       ).slice(0, 4)
     : [];
+  const safeRequiredProofs = sanitizeRequiredProofs(job.requiredProofs);
   const safeCustomProofLabel = job.customProofLabel ? truncateStr(job.customProofLabel, 250) : '';
 
   if (job.titleEn) jobPayload.titleEn = truncateStr(job.titleEn, 240);
@@ -2782,6 +2942,7 @@ export async function createFirestoreUserJobWithTx(
     jobPayload.totalBudget = Math.max(0, Number(job.totalBudget.toFixed(2)));
   }
   if (safeProofFields.length > 0) jobPayload.proofFields = safeProofFields;
+  if (safeRequiredProofs.length > 0) jobPayload.requiredProofs = safeRequiredProofs;
   if (safeCustomProofLabel) jobPayload.customProofLabel = safeCustomProofLabel;
 
   const txPayload: Record<string, unknown> = {

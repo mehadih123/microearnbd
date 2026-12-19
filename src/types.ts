@@ -55,6 +55,23 @@ export interface Product {
 
 export type MicroJobProofFieldKey = 'screenshot' | 'username' | 'trxId' | 'comment';
 
+export interface MicroJobProofItem {
+  id: string;
+  label: string;
+  type: 'image' | 'text' | 'trxId';
+}
+
+export interface TaskProofEntry {
+  label: string;
+  type: 'image' | 'text' | 'trxId';
+  value: string;
+}
+
+export interface TaskProofImage {
+  label: string;
+  dataUrl: string;
+}
+
 export interface MicroJob {
   id: string;
   title: string;
@@ -68,6 +85,7 @@ export interface MicroJob {
   instructions: string[];
   proofPlaceholder: string;
   proofFields?: MicroJobProofFieldKey[];
+  requiredProofs?: MicroJobProofItem[];
   customProofLabel?: string;
   targetUrl: string;
   isUserGenerated?: boolean;
@@ -89,6 +107,8 @@ export interface TaskProofSubmission {
   workerPhone: string;
   reward: number;
   proofText: string;
+  proofEntries?: TaskProofEntry[];
+  proofImages?: TaskProofImage[];
   submittedAt: string;
   status: 'pending' | 'approved' | 'rejected';
   archived?: boolean;

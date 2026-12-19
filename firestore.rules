@@ -161,6 +161,36 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidProofItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'label', 'type'])
+        && item.keys().hasOnly(['id', 'label', 'type'])
+        && isValidId(item.id)
+        && item.label is string && item.label.size() >= 1 && item.label.size() <= 200
+        && item.type is string && item.type in ['image', 'text', 'trxId'];
+    }
+
+    function isValidProofEntry(item) {
+      return item is map
+        && item.keys().hasAll(['label', 'type', 'value'])
+        && item.keys().hasOnly(['label', 'type', 'value'])
+        && item.label is string && item.label.size() >= 1 && item.label.size() <= 200
+        && item.type is string && item.type in ['image', 'text', 'trxId']
+        && item.value is string && item.value.size() >= 1 && item.value.size() <= 600;
+    }
+
+    function isValidProofImage(item) {
+      return item is map
+        && item.keys().hasAll(['label', 'dataUrl'])
+        && item.keys().hasOnly(['label', 'dataUrl'])
+        && item.label is string && item.label.size() >= 1 && item.label.size() <= 200
+        && item.dataUrl is string && item.dataUrl.size() >= 10 && item.dataUrl.size() <= 220000
+        && (
+          item.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,.*') ||
+          item.dataUrl.matches('^https?://.*')
+        );
+    }
+
     function isValidMicroJob(data) {
       return data.keys().hasAll([
           'id', 'title', 'category', 'platform', 'reward', 'estimatedTime',
@@ -170,7 +200,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'title', 'titleEn', 'category', 'platform', 'reward', 'estimatedTime',
           'completedSlots', 'totalSlots', 'instructions', 'proofPlaceholder',
-          'proofFields', 'customProofLabel',
+          'proofFields', 'requiredProofs', 'customProofLabel',
           'targetUrl', 'isUserGenerated', 'postedBy', 'senderPhone', 'paymentTrxId',
           'totalBudget', 'status', 'authorId', 'createdAt', 'updatedAt'
         ])
@@ -195,6 +225,19 @@ service cloud.firestore {
           && (data.proofFields.size() < 2 || (data.proofFields[1] is string && data.proofFields[1] in ['screenshot', 'username', 'trxId', 'comment']))
           && (data.proofFields.size() < 3 || (data.proofFields[2] is string && data.proofFields[2] in ['screenshot', 'username', 'trxId', 'comment']))
           && (data.proofFields.size() < 4 || (data.proofFields[3] is string && data.proofFields[3] in ['screenshot', 'username', 'trxId', 'comment']))
+        ))
+        && (!('requiredProofs' in data) || (
+          data.requiredProofs is list
+          && data.requiredProofs.size() >= 1
+          && data.requiredProofs.size() <= 8
+          && isValidProofItem(data.requiredProofs[0])
+          && (data.requiredProofs.size() < 2 || isValidProofItem(data.requiredProofs[1]))
+          && (data.requiredProofs.size() < 3 || isValidProofItem(data.requiredProofs[2]))
+          && (data.requiredProofs.size() < 4 || isValidProofItem(data.requiredProofs[3]))
+          && (data.requiredProofs.size() < 5 || isValidProofItem(data.requiredProofs[4]))
+          && (data.requiredProofs.size() < 6 || isValidProofItem(data.requiredProofs[5]))
+          && (data.requiredProofs.size() < 7 || isValidProofItem(data.requiredProofs[6]))
+          && (data.requiredProofs.size() < 8 || isValidProofItem(data.requiredProofs[7]))
         ))
         && (!('customProofLabel' in data) || (data.customProofLabel is string && data.customProofLabel.size() <= 250))
         && data.targetUrl is string && data.targetUrl.size() >= 1 && data.targetUrl.size() <= 500
@@ -331,9 +374,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'jobId', 'jobTitle', 'workerId', 'submitterUserId', 'workerName',
-          'workerPhone', 'reward', 'proofText', 'submittedAt',
-          'status', 'archived', 'archivedAt', 'approvedBy', 'payoutTransactionId',
-          'createdAt', 'updatedAt'
+          'workerPhone', 'reward', 'proofText', 'proofEntries', 'proofImages',
+          'submittedAt', 'status', 'archived', 'archivedAt', 'approvedBy',
+          'payoutTransactionId', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.jobId)
@@ -342,8 +385,28 @@ service cloud.firestore {
         && (!('submitterUserId' in data) || isValidId(data.submitterUserId))
         && data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 100
         && data.workerPhone is string && data.workerPhone.size() >= 1 && data.workerPhone.size() <= 20
-        && data.reward is number && data.reward >= 1 && data.reward <= 100000
+        && data.reward is number && data.reward >= 0.1 && data.reward <= 100000
         && data.proofText is string && data.proofText.size() >= 1 && data.proofText.size() <= 1000
+        && (!('proofEntries' in data) || (
+          data.proofEntries is list
+          && data.proofEntries.size() <= 8
+          && (data.proofEntries.size() < 1 || isValidProofEntry(data.proofEntries[0]))
+          && (data.proofEntries.size() < 2 || isValidProofEntry(data.proofEntries[1]))
+          && (data.proofEntries.size() < 3 || isValidProofEntry(data.proofEntries[2]))
+          && (data.proofEntries.size() < 4 || isValidProofEntry(data.proofEntries[3]))
+          && (data.proofEntries.size() < 5 || isValidProofEntry(data.proofEntries[4]))
+          && (data.proofEntries.size() < 6 || isValidProofEntry(data.proofEntries[5]))
+          && (data.proofEntries.size() < 7 || isValidProofEntry(data.proofEntries[6]))
+          && (data.proofEntries.size() < 8 || isValidProofEntry(data.proofEntries[7]))
+        ))
+        && (!('proofImages' in data) || (
+          data.proofImages is list
+          && data.proofImages.size() <= 4
+          && (data.proofImages.size() < 1 || isValidProofImage(data.proofImages[0]))
+          && (data.proofImages.size() < 2 || isValidProofImage(data.proofImages[1]))
+          && (data.proofImages.size() < 3 || isValidProofImage(data.proofImages[2]))
+          && (data.proofImages.size() < 4 || isValidProofImage(data.proofImages[3]))
+        ))
         && data.submittedAt is string && data.submittedAt.size() >= 1 && data.submittedAt.size() <= 80
         && data.status is string && data.status.size() <= 20 && data.status in ['pending', 'approved', 'rejected']
         && (!('archived' in data) || data.archived is bool)
@@ -1161,7 +1224,13 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'trxId', 'rejectReason', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'trxId', 'rejectReason', 'updatedAt'])
+        && (!('trxId' in incoming()) || incoming().trxId == '' || (
+          'trxId' in existing() && incoming().trxId == existing().trxId
+        ) || (
+          !exists(/databases/$(database)/documents/usedTransactionIds/$(incoming().trxId))
+          && existsAfter(/databases/$(database)/documents/usedTransactionIds/$(incoming().trxId))
+        ));
 
       allow delete: if false;
     }

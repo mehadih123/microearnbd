@@ -46,12 +46,22 @@ import {
   Link2,
   Code2,
   ExternalLink,
-  Bot
+  Bot,
+  Image as ImageIcon,
+  Type,
+  Hash,
+  ZoomIn
 } from 'lucide-react';
 import { collection, onSnapshot } from 'firebase/firestore';
-import { Product, Order, MicroJob, TaskProofSubmission, Language, UserAccount, WithdrawalRequest, FeedbackItem, SupportMessageItem, GiftCode, AdsConfig, AdBoxKey, TaskAdSlotKey, AiSupportProvider, AiSupportAdminConfig } from '../types';
+import { Product, Order, MicroJob, MicroJobProofItem, TaskProofSubmission, Language, UserAccount, WithdrawalRequest, FeedbackItem, SupportMessageItem, GiftCode, AdsConfig, AdBoxKey, TaskAdSlotKey, AiSupportProvider, AiSupportAdminConfig } from '../types';
 import { playSound } from '../utils/audio';
 import { PLATFORM_RULES } from '../config/platformRules';
+import {
+  detectProofFieldType,
+  getProofTypeBadgeLabel,
+  parseProofDisplayData,
+  MAX_DYNAMIC_PROOFS_COUNT
+} from '../utils/proofHelpers';
 import {
   auth,
   isAuthorizedAdminUser,
@@ -625,9 +635,140 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const [newJobSlots, setNewJobSlots] = useState('');
   const [newJobTime, setNewJobTime] = useState('');
   const [newJobInstructions, setNewJobInstructions] = useState('');
-  const [newJobProofPlaceholder, setNewJobProofPlaceholder] = useState('');
+  const [adminJobProofs, setAdminJobProofs] = useState<Array<{ id: string; label: string }>>([
+    { id: 'proof-1', label: '' }
+  ]);
+  const [selectedProof, setSelectedProof] = useState<TaskProofSubmission | null>(null);
+  const [previewProofImage, setPreviewProofImage] = useState<{ label: string; dataUrl: string } | null>(null);
   const [isCreatingJob, setIsCreatingJob] = useState(false);
   const [adminJobNotice, setAdminJobNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!previewProofImage && !selectedProof) return;
+    const handleEsc = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        if (previewProofImage) {
+          setPreviewProofImage(null);
+        } else if (selectedProof) {
+          setSelectedProof(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [previewProofImage, selectedProof]);
+
+  const handleAddAdminProofRow = () => {
+    setAdminJobProofs(prev => {
+      if (prev.length >= MAX_DYNAMIC_PROOFS_COUNT) return prev;
+      playSound('click');
+      return [...prev, { id: `proof-${Date.now()}-${prev.length + 1}`, label: '' }];
+    });
+  };
+
+  const handleUpdateAdminProofRow = (id: string, label: string) => {
+    setAdminJobProofs(prev => prev.map(row => (row.id === id ? { ...row, label } : row)));
+  };
+
+  const handleRemoveAdminProofRow = (id: string) => {
+    setAdminJobProofs(prev => {
+      if (prev.length <= 1) return prev;
+      playSound('click');
+      return prev.filter(row => row.id !== id);
+    });
+  };
+
+  const renderStructuredProof = (prf: TaskProofSubmission) => {
+    const { entries, images } = parseProofDisplayData(prf);
+    const hasStructured = entries.length > 0 || images.length > 0;
+
+    if (!hasStructured) {
+      return (
+        <div className="text-[11px] font-mono text-slate-400 bg-slate-950/70 p-2 rounded-lg border border-slate-800">
+          কোনো প্রমাণ পাওয়া যায়নি
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-2">
+        {entries.length > 0 && (
+          <div className="space-y-1.5">
+            {entries.map((entry, idx) => {
+              const isTrx = entry.type === 'trxId';
+              return (
+                <div
+                  key={`${prf.id}-entry-${idx}`}
+                  className={`flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] ${
+                    isTrx
+                      ? 'bg-amber-950/35 border-amber-500/40'
+                      : 'bg-slate-950/75 border-slate-800'
+                  }`}
+                >
+                  <span
+                    className={`font-bold shrink-0 inline-flex items-center gap-1 ${
+                      isTrx ? 'text-amber-300' : 'text-cyan-300'
+                    }`}
+                  >
+                    {isTrx ? <Hash className="w-3 h-3" /> : <Type className="w-3 h-3" />}
+                    <span>{entry.label}:</span>
+                  </span>
+                  <span
+                    className={`break-all sm:break-words leading-snug ${
+                      isTrx
+                        ? 'font-mono font-bold text-amber-200 tracking-wide'
+                        : 'text-slate-100'
+                    }`}
+                  >
+                    {entry.value}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {images.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {images.map((img, idx) => (
+              <button
+                key={`${prf.id}-img-${idx}`}
+                type="button"
+                onClick={() => {
+                  playSound('click');
+                  setPreviewProofImage({
+                    label: img.label || `স্ক্রিনশট ${idx + 1}`,
+                    dataUrl: img.dataUrl
+                  });
+                }}
+                className="group relative rounded-xl overflow-hidden border border-slate-700 hover:border-cyan-400 bg-slate-950 transition-all cursor-pointer text-left w-28 sm:w-32 focus:outline-none focus:ring-2 focus:ring-cyan-400"
+                title="বড় করে দেখতে ক্লিক করুন"
+              >
+                <div className="relative h-20 w-full bg-slate-900 overflow-hidden">
+                  <img
+                    src={img.dataUrl}
+                    alt={img.label || `Proof ${idx + 1}`}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                  />
+                  <div className="absolute inset-0 bg-slate-950/0 group-hover:bg-slate-950/45 flex items-center justify-center transition-colors">
+                    <span className="opacity-0 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-950/90 text-cyan-300 text-[10px] font-bold border border-cyan-500/40">
+                      <ZoomIn className="w-3 h-3" />
+                      <span>দেখুন</span>
+                    </span>
+                  </div>
+                </div>
+                <div className="px-1.5 py-1 bg-slate-900/95 border-t border-slate-800">
+                  <div className="text-[10px] font-bold text-slate-200 truncate">
+                    {img.label || `স্ক্রিনশট ${idx + 1}`}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const handleCreateAdminMicroJob = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -639,11 +780,35 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     const rewardVal = Number(newJobReward);
     const slotsVal = Math.floor(Number(newJobSlots));
 
-    if (!cleanTitle || !cleanCategory || !newJobTargetUrl.trim() || !rewardVal || rewardVal < 1 || !slotsVal || slotsVal < 1) {
+    if (!cleanTitle || !cleanCategory || !newJobTargetUrl.trim() || !rewardVal || rewardVal < 0.1 || !slotsVal || slotsVal < 1) {
       playSound('error');
       setAdminJobNotice('অনুগ্রহ করে টাস্কের নাম, ক্যাটাগরি, লিংক, সঠিক রিওয়ার্ড (৳) এবং স্লট সংখ্যা দিন।');
       return;
     }
+
+    const builtRequiredProofs: MicroJobProofItem[] = adminJobProofs
+      .map((row, idx) => {
+        const cleanLabel = row.label.trim().slice(0, 200);
+        if (!cleanLabel) return null;
+        return {
+          id: `proof-${idx + 1}`,
+          label: cleanLabel,
+          type: detectProofFieldType(cleanLabel)
+        };
+      })
+      .filter((item): item is MicroJobProofItem => item !== null)
+      .slice(0, MAX_DYNAMIC_PROOFS_COUNT);
+
+    if (builtRequiredProofs.length === 0) {
+      playSound('error');
+      setAdminJobNotice('অনুগ্রহ করে "প্রয়োজনীয় প্রুভ জমা দিন" সেকশনে অন্তত ১টি প্রুভ ফিল্ডের নাম লিখুন।');
+      return;
+    }
+
+    const legacyProofFields: Array<'username' | 'screenshot' | 'trxId' | 'comment'> = [];
+    if (builtRequiredProofs.some(p => p.type === 'image')) legacyProofFields.push('screenshot');
+    if (builtRequiredProofs.some(p => p.type === 'trxId')) legacyProofFields.push('trxId');
+    if (builtRequiredProofs.some(p => p.type === 'text')) legacyProofFields.push('username');
 
     const parsedInstructions = newJobInstructions
       .split('\n')
@@ -662,7 +827,9 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
         completedSlots: 0,
         totalSlots: slotsVal,
         instructions: parsedInstructions.length > 0 ? parsedInstructions : ['প্রদত্ত লিংকে গিয়ে নির্দেশনা অনুযায়ী কাজ সম্পন্ন করুন'],
-        proofPlaceholder: newJobProofPlaceholder.trim() || 'কাজের স্ক্রিনশট লিংক বা ইউজারনেম লিখুন',
+        proofPlaceholder: builtRequiredProofs.map(p => p.label).join(' + ').slice(0, 250),
+        proofFields: legacyProofFields,
+        requiredProofs: builtRequiredProofs,
         targetUrl: newJobTargetUrl.trim(),
         isUserGenerated: false,
         status: 'active'
@@ -676,7 +843,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       setNewJobSlots('');
       setNewJobTime('');
       setNewJobInstructions('');
-      setNewJobProofPlaceholder('');
+      setAdminJobProofs([{ id: 'proof-1', label: '' }]);
       setAdminJobNotice(`"${createdJob.title}" সফলভাবে লাইভ মাইক্রো-টাস্ক বোর্ডে যুক্ত হয়েছে!`);
     } catch {
       playSound('error');
@@ -1315,7 +1482,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
         {/* Content Area */}
         <div ref={adminModalScrollRef} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
 
-          {/* Mandatory Sub-View Top Action Strip with Instant Home Close (×) Button */}
+          {/* Sub-View Top Back Navigation Strip (single top-row close button kept in header) */}
           {activeTab !== 'dashboard' && (
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-800">
               <button
@@ -1325,16 +1492,6 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
               >
                 <LayoutDashboard className="w-3.5 h-3.5" />
                 <span>← অ্যাডমিন ওভারভিউ</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => { playSound('click'); onClose(); }}
-                className="w-9 h-9 rounded-xl bg-rose-950/70 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-700/70 font-black text-xl leading-none flex items-center justify-center transition-all cursor-pointer shadow-sm shrink-0"
-                aria-label="হোম ড্যাশবোর্ডে ফিরে যান"
-                title="হোমে ফিরে যান (×)"
-              >
-                &times;
               </button>
             </div>
           )}
@@ -3697,15 +3854,75 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                     />
                   </div>
 
-                  <div className="sm:col-span-2">
-                    <label className="block font-bold text-slate-300 mb-1">প্রয়োজনীয় প্রমাণ (Proof Note)</label>
-                    <input
-                      type="text"
-                      value={newJobProofPlaceholder}
-                      onChange={(e) => setNewJobProofPlaceholder(e.target.value)}
-                      placeholder="ওয়ার্কারকে কী প্রমাণ দিতে হবে তা লিখুন..."
-                      className="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none focus:border-blue-500"
-                    />
+                  <div className="sm:col-span-2 lg:col-span-3 p-3.5 rounded-xl bg-slate-950/60 border border-slate-700/80 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <label className="block font-bold text-slate-200 text-xs">
+                          প্রয়োজনীয় প্রুভ জমা দিন *
+                        </label>
+                        <p className="text-[11px] text-slate-400">
+                          প্রুভের নাম লিখলে টাইপ অটো-ডিটেক্ট হবে (স্ক্রিনশট/ছবি, TrxID, অথবা টেক্সট/ইউজারনেম)।
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddAdminProofRow}
+                        disabled={adminJobProofs.length >= MAX_DYNAMIC_PROOFS_COUNT}
+                        className="px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600 disabled:opacity-40 text-cyan-300 hover:text-white border border-cyan-500/40 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>এড প্রুভ / Add Proof</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-2">
+                      {adminJobProofs.map((row, index) => {
+                        const detectedType = detectProofFieldType(row.label);
+                        const typeLabel = getProofTypeBadgeLabel(detectedType, true);
+                        return (
+                          <div key={row.id} className="flex items-center gap-2">
+                            <span className="w-6 h-6 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
+                              {index + 1}
+                            </span>
+                            <input
+                              type="text"
+                              value={row.label}
+                              onChange={(e) => handleUpdateAdminProofRow(row.id, e.target.value)}
+                              placeholder="যেমন: সাবস্ক্রাইব করার স্ক্রিনশট, ইউজারনেম, অথবা TrxID"
+                              className="flex-1 min-w-0 p-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs outline-none focus:border-cyan-500"
+                            />
+                            <span
+                              className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold border shrink-0 ${
+                                detectedType === 'image'
+                                  ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700/60'
+                                  : detectedType === 'trxId'
+                                    ? 'bg-amber-950/70 text-amber-300 border-amber-700/60'
+                                    : 'bg-slate-800 text-slate-300 border-slate-700'
+                              }`}
+                            >
+                              {detectedType === 'image' ? (
+                                <ImageIcon className="w-3 h-3" />
+                              ) : detectedType === 'trxId' ? (
+                                <Hash className="w-3 h-3" />
+                              ) : (
+                                <Type className="w-3 h-3" />
+                              )}
+                              <span>{typeLabel}</span>
+                            </span>
+                            {adminJobProofs.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveAdminProofRow(row.id)}
+                                className="p-2 rounded-lg bg-rose-950/50 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-800/70 cursor-pointer shrink-0 transition-colors"
+                                title="এই প্রুভ ফিল্ডটি সরান"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <div className="sm:col-span-2 lg:col-span-3">
@@ -3861,15 +4078,44 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                               {job.senderPhone ? ` • সেন্ডার: ${job.senderPhone}` : ''}
                               {job.paymentTrxId ? ` • TrxID: ${job.paymentTrxId}` : ''}
                             </div>
-                            {job.proofPlaceholder && (
-                              <div className="text-[11px] text-cyan-300/90">
-                                চাওয়া প্রমাণ: {job.proofPlaceholder}
+                            {Array.isArray(job.requiredProofs) && job.requiredProofs.length > 0 ? (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                <span className="text-[11px] text-slate-400">চাওয়া প্রুভ:</span>
+                                {job.requiredProofs.map((item, idx) => (
+                                  <span
+                                    key={`${job.id}-req-${idx}`}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                      item.type === 'image'
+                                        ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/60'
+                                        : item.type === 'trxId'
+                                          ? 'bg-amber-950/60 text-amber-300 border-amber-700/60'
+                                          : 'bg-cyan-950/60 text-cyan-300 border-cyan-700/60'
+                                    }`}
+                                  >
+                                    {item.type === 'image' ? (
+                                      <ImageIcon className="w-2.5 h-2.5" />
+                                    ) : item.type === 'trxId' ? (
+                                      <Hash className="w-2.5 h-2.5" />
+                                    ) : (
+                                      <Type className="w-2.5 h-2.5" />
+                                    )}
+                                    <span>{item.label}</span>
+                                  </span>
+                                ))}
                               </div>
-                            )}
-                            {job.customProofLabel?.trim() && (
-                              <div className="text-[11px] text-emerald-300/90">
-                                কাস্টম প্রমাণ ফিল্ড: <strong className="font-semibold">{job.customProofLabel.trim()}</strong>
-                              </div>
+                            ) : (
+                              <>
+                                {job.proofPlaceholder && (
+                                  <div className="text-[11px] text-cyan-300/90">
+                                    চাওয়া প্রমাণ: {job.proofPlaceholder}
+                                  </div>
+                                )}
+                                {job.customProofLabel?.trim() && (
+                                  <div className="text-[11px] text-emerald-300/90">
+                                    কাস্টম প্রমাণ ফিল্ড: <strong className="font-semibold">{job.customProofLabel.trim()}</strong>
+                                  </div>
+                                )}
+                              </>
                             )}
                           </div>
 
@@ -4053,64 +4299,57 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       এখনো কোনো অনুমোদিত বা আর্কাইভকৃত টাস্ক প্রুফ নেই
                     </div>
                   ) : (
-                    <div className="space-y-2.5">
+                    <div className="bg-slate-900/90 rounded-2xl border border-slate-800 divide-y divide-slate-800/90 overflow-hidden shadow-lg">
                       {archivedProofs.map((prf) => {
-                        const isBusy = archivingProofId === prf.id;
+                        const { entries, images } = parseProofDisplayData(prf);
                         return (
-                          <div
+                          <button
                             key={prf.id}
-                            className="p-4 rounded-2xl bg-slate-800/70 border border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            type="button"
+                            onClick={() => { playSound('click'); setSelectedProof(prf); }}
+                            className="w-full px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-800/70 transition-colors cursor-pointer group"
                           >
-                            <div className="space-y-1 min-w-0 flex-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-mono font-bold text-indigo-400 text-xs">#{prf.id}</span>
-                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                  prf.status === 'approved'
-                                    ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                                    : 'bg-rose-950 text-rose-300 border border-rose-800'
-                                }`}>
-                                  {prf.status === 'approved' ? '✓ অনুমোদিত ও পেইড' : '✗ প্রত্যাখ্যাত'}
+                            <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-bold text-xs sm:text-sm text-white truncate">
+                                  {prf.workerName}
                                 </span>
-                                {prf.payoutTransactionId && (
-                                  <span className="text-[10px] font-mono text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded-md border border-emerald-800/60">
-                                    Tx: {prf.payoutTransactionId}
+                                <span className="text-[10px] font-mono text-slate-400 truncate hidden sm:inline">
+                                  {prf.workerPhone}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2 min-w-0 text-[11px] text-slate-400">
+                                <span className="truncate">{prf.jobTitle}</span>
+                                {images.length > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] text-cyan-300 shrink-0">
+                                    <ImageIcon className="w-3 h-3" />
+                                    {images.length}
                                   </span>
                                 )}
-                                {prf.archivedAt && (
-                                  <span className="text-[10px] text-slate-400">আর্কাইভ: {prf.archivedAt}</span>
+                                {entries.length > 0 && (
+                                  <span className="text-[10px] text-slate-400 shrink-0">
+                                    {entries.length} টেক্সট
+                                  </span>
                                 )}
                               </div>
-                              <div className="text-xs sm:text-sm font-bold text-white break-words">
-                                {prf.jobTitle}
-                              </div>
-                              <div className="text-xs text-slate-300 break-words">
-                                সাবমিটকারী: <strong>{prf.workerName}</strong> (<span className="font-mono break-all">{prf.workerPhone}</span>) · রিওয়ার্ড: <strong className="text-emerald-400 font-mono">৳{prf.reward}</strong>
-                              </div>
-                              <div className="text-[11px] font-mono text-slate-300 bg-slate-900/80 p-2 rounded-xl border border-slate-800 break-words">
-                                প্রমাণ: "{prf.proofText}"
-                              </div>
                             </div>
-
-                            {onArchiveProof && prf.status === 'rejected' && (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={async () => {
-                                  setArchivingProofId(prf.id);
-                                  playSound('click');
-                                  try {
-                                    await onArchiveProof(prf.id, false);
-                                  } finally {
-                                    setArchivingProofId(null);
-                                  }
-                                }}
-                                className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                                <span>{isBusy ? 'অপেক্ষা করুন...' : 'পুনরুদ্ধার'}</span>
-                              </button>
-                            )}
-                          </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="font-mono font-bold text-xs text-emerald-400 hidden xs:inline">
+                                ৳{prf.reward}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                prf.status === 'approved'
+                                  ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                  : 'bg-rose-950 text-rose-300 border border-rose-800'
+                              }`}>
+                                {prf.status === 'approved' ? '✓ অনুমোদিত' : '✗ প্রত্যাখ্যাত'}
+                              </span>
+                              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 group-hover:bg-indigo-600 text-slate-300 group-hover:text-white text-[10px] font-bold transition-colors">
+                                <Eye className="w-3 h-3" />
+                                <span className="hidden sm:inline">দেখুন</span>
+                              </span>
+                            </div>
+                          </button>
                         );
                       })}
                     </div>
@@ -4118,191 +4357,70 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                 ) : activeProofs.length === 0 ? (
                   <div className="text-center py-8 text-slate-400 bg-slate-800/40 rounded-2xl text-xs border border-dashed border-slate-700">
                     {archivedProofs.length > 0
-                      ? 'সকল অনুমোদিত/রিভিউকৃত সাবমিশন আর্কাইভ ও হিস্ট্রি আর্কাইভে সংরক্ষিত রয়েছে। নতুন সাবমিশন এলে এখানে দেখা যাবে।'
+                      ? 'সকল অনুমোদিত ও প্রত্যাখ্যাত সাবমিশন স্বয়ংক্রিয়ভাবে আর্কাইভ ট্যাবে সরানো হয়েছে। নতুন সাবমিশন এলে এখানে দেখা যাবে।'
                       : 'বর্তমানে কোনো অ্যাক্টিভ টাস্ক সাবমিশন জমা নেই'}
                   </div>
                 ) : (
-                  <>
-                    {/* Desktop Administrative Table */}
-                    <div className="hidden md:block bg-slate-900/90 rounded-2xl border border-slate-800 overflow-hidden shadow-xl">
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-950 text-slate-400 text-[10px] uppercase font-bold border-b border-slate-800">
-                            <tr>
-                              <th className="p-3">টাস্ক ও সময়</th>
-                              <th className="p-3">ওয়ার্কার</th>
-                              <th className="p-3">জমা দেওয়া প্রমাণ</th>
-                              <th className="p-3">রিওয়ার্ড</th>
-                              <th className="p-3">স্ট্যাটাস</th>
-                              <th className="p-3 text-right">অ্যাকশন</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-800">
-                            {activeProofs.map((prf) => {
-                              const isReviewed = prf.status === 'approved' || prf.status === 'rejected';
-                              const isBusy = archivingProofId === prf.id;
-                              return (
-                                <tr key={prf.id} className="hover:bg-slate-800/50 transition-colors align-top">
-                                  <td className="p-3 max-w-[220px]">
-                                    <div className="font-bold text-white break-words">{prf.jobTitle}</div>
-                                    <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-                                      #{prf.id} · {prf.submittedAt}
-                                    </div>
-                                  </td>
-                                  <td className="p-3">
-                                    <div className="font-bold text-slate-200">{prf.workerName}</div>
-                                    <div className="text-[11px] font-mono text-slate-400 break-all">{prf.workerPhone}</div>
-                                  </td>
-                                  <td className="p-3 max-w-[260px]">
-                                    <div className="text-slate-200 font-mono text-[11px] bg-slate-950/70 p-2 rounded-lg border border-slate-800 break-words">
-                                      {prf.proofText}
-                                    </div>
-                                  </td>
-                                  <td className="p-3 font-mono font-black text-emerald-400 whitespace-nowrap">
-                                    ৳{prf.reward}
-                                  </td>
-                                  <td className="p-3 whitespace-nowrap">
-                                    <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                                      prf.status === 'approved'
-                                        ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                                        : prf.status === 'rejected'
-                                          ? 'bg-rose-950 text-rose-300 border border-rose-800'
-                                          : 'bg-amber-950 text-amber-300 border border-amber-800'
-                                    }`}>
-                                      {prf.status === 'approved' ? 'গৃহীত' : prf.status === 'rejected' ? 'প্রত্যাখ্যাত' : 'পেন্ডিং'}
-                                    </span>
-                                  </td>
-                                  <td className="p-3 text-right whitespace-nowrap">
-                                    <div className="inline-flex items-center justify-end gap-1.5">
-                                      {prf.status === 'pending' && (
-                                        <>
-                                          <button
-                                            type="button"
-                                            onClick={() => { playSound('success'); onApproveProof(prf.id); }}
-                                            className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer"
-                                          >
-                                            <CheckCircle2 className="w-3.5 h-3.5" />
-                                            <span>অনুমোদন</span>
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => { playSound('error'); onRejectProof(prf.id); }}
-                                            className="px-2.5 py-1.5 rounded-xl bg-rose-600/30 hover:bg-rose-600 text-rose-300 hover:text-white font-bold text-[11px] cursor-pointer"
-                                          >
-                                            বাতিল
-                                          </button>
-                                        </>
-                                      )}
-                                      {isReviewed && onArchiveProof && (
-                                        <button
-                                          type="button"
-                                          disabled={isBusy}
-                                          onClick={async () => {
-                                            setArchivingProofId(prf.id);
-                                            playSound('click');
-                                            try {
-                                              await onArchiveProof(prf.id, true);
-                                            } finally {
-                                              setArchivingProofId(null);
-                                            }
-                                          }}
-                                          className="px-3 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600 text-cyan-300 hover:text-white border border-cyan-500/40 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
-                                          title="রিভিউকৃত সাবমিশনটি আর্কাইভ ও হিস্ট্রি আর্কাইভে পাঠান"
-                                        >
-                                          <Archive className="w-3.5 h-3.5" />
-                                          <span>{isBusy ? 'আর্কাইভ হচ্ছে...' : 'আর্কাইভে রাখুন'}</span>
-                                        </button>
-                                      )}
-                                    </div>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-
-                    {/* Mobile Cards View */}
-                    <div className="md:hidden space-y-3">
-                      {activeProofs.map((prf) => {
-                        const isReviewed = prf.status === 'approved' || prf.status === 'rejected';
-                        const isBusy = archivingProofId === prf.id;
-                        return (
-                          <div
-                            key={prf.id}
-                            className="p-4 rounded-2xl bg-slate-800/80 border border-slate-700 space-y-3 min-w-0"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="font-bold text-xs text-white break-words">{prf.jobTitle}</div>
-                                <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-                                  #{prf.id} · {prf.submittedAt} · <strong className="text-emerald-400">৳{prf.reward}</strong>
-                                </div>
-                              </div>
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-                                prf.status === 'approved'
-                                  ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                                  : prf.status === 'rejected'
-                                    ? 'bg-rose-950 text-rose-300 border border-rose-800'
-                                    : 'bg-amber-950 text-amber-300 border border-amber-800'
-                              }`}>
-                                {prf.status === 'approved' ? 'গৃহীত' : prf.status === 'rejected' ? 'প্রত্যাখ্যাত' : 'পেন্ডিং'}
+                  <div className="bg-slate-900/90 rounded-2xl border border-slate-800 divide-y divide-slate-800/90 overflow-hidden shadow-lg">
+                    {activeProofs.map((prf) => {
+                      const { entries, images } = parseProofDisplayData(prf);
+                      return (
+                        <button
+                          key={prf.id}
+                          type="button"
+                          onClick={() => { playSound('click'); setSelectedProof(prf); }}
+                          className="w-full px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-800/75 transition-colors cursor-pointer group"
+                        >
+                          <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-bold text-xs sm:text-sm text-white truncate">
+                                {prf.workerName}
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-400 truncate hidden sm:inline">
+                                {prf.workerPhone}
                               </span>
                             </div>
-
-                            <div className="text-xs text-slate-300 space-y-1">
-                              <div>ওয়ার্কার: <strong className="text-white">{prf.workerName}</strong> (<span className="font-mono break-all">{prf.workerPhone}</span>)</div>
-                              <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-700 font-mono text-[11px] break-words">
-                                প্রমাণ: "{prf.proofText}"
-                              </div>
-                            </div>
-
-                            <div className="flex flex-wrap gap-2">
-                              {prf.status === 'pending' && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => { playSound('success'); onApproveProof(prf.id); }}
-                                    className="flex-1 min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"
-                                  >
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    <span>অনুমোদন ও পেইড</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => { playSound('error'); onRejectProof(prf.id); }}
-                                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-rose-600/30 hover:bg-rose-600 text-rose-300 hover:text-white font-bold text-xs cursor-pointer"
-                                  >
-                                    বাতিল
-                                  </button>
-                                </>
+                            <div className="flex items-center gap-2 min-w-0 text-[11px] text-slate-400">
+                              <span className="truncate">{prf.jobTitle}</span>
+                              {images.length > 0 && (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] text-cyan-300 shrink-0">
+                                  <ImageIcon className="w-3 h-3" />
+                                  {images.length}
+                                </span>
                               )}
-                              {isReviewed && onArchiveProof && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={async () => {
-                                    setArchivingProofId(prf.id);
-                                    playSound('click');
-                                    try {
-                                      await onArchiveProof(prf.id, true);
-                                    } finally {
-                                      setArchivingProofId(null);
-                                    }
-                                  }}
-                                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600 text-cyan-300 hover:text-white border border-cyan-500/40 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
-                                >
-                                  <Archive className="w-3.5 h-3.5" />
-                                  <span>{isBusy ? 'আর্কাইভ হচ্ছে...' : 'আর্কাইভে রাখুন'}</span>
-                                </button>
+                              {entries.length > 0 && (
+                                <span className="text-[10px] text-slate-400 shrink-0">
+                                  {entries.length} টেক্সট
+                                </span>
                               )}
+                              <span className="text-[10px] font-mono text-slate-500 hidden md:inline shrink-0">
+                                {prf.submittedAt}
+                              </span>
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  </>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono font-bold text-xs text-emerald-400">
+                              ৳{prf.reward}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              prf.status === 'approved'
+                                ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                : prf.status === 'rejected'
+                                  ? 'bg-rose-950 text-rose-300 border border-rose-800'
+                                  : 'bg-amber-950 text-amber-300 border border-amber-800'
+                            }`}>
+                              {prf.status === 'approved' ? 'গৃহীত' : prf.status === 'rejected' ? 'প্রত্যাখ্যাত' : 'পেন্ডিং'}
+                            </span>
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600/20 group-hover:bg-indigo-600 text-indigo-300 group-hover:text-white border border-indigo-500/40 text-[10px] font-bold transition-colors">
+                              <Eye className="w-3 h-3" />
+                              <span className="hidden sm:inline">যাচাই করুন</span>
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
               )}
@@ -4923,8 +5041,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                   <div className="text-xs text-slate-300 break-words">
                                     ওয়ার্কার: <strong>{prf.workerName}</strong> (<span className="font-mono break-all">{prf.workerPhone}</span>) · রিওয়ার্ড: <strong className="text-emerald-400 font-mono">৳{prf.reward}</strong>
                                   </div>
-                                  <div className="text-[11px] font-mono text-slate-300 bg-slate-900/80 p-2 rounded-xl border border-slate-800 break-words">
-                                    প্রমাণ: "{prf.proofText}"
+                                  <div className="pt-1">
+                                    {renderStructuredProof(prf)}
                                   </div>
                                 </div>
 
@@ -6432,6 +6550,174 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
               >
                 বাতিল
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Proof Submission Detail Modal */}
+      {selectedProof && (
+        <div
+          className="fixed inset-0 z-[85] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setSelectedProof(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="প্রুভ সাবমিশনের বিস্তারিত"
+        >
+          <div
+            className="relative w-full max-w-xl max-h-[90vh] flex flex-col bg-slate-900 border border-slate-700 rounded-2xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-slate-950 border-b border-slate-800 shrink-0">
+              <div className="min-w-0">
+                <div className="text-sm font-black text-white truncate">
+                  {selectedProof.workerName}
+                </div>
+                <div className="text-[11px] font-mono text-slate-400 truncate">
+                  {selectedProof.workerPhone} · #{selectedProof.id}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedProof(null)}
+                className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white transition-colors flex items-center justify-center cursor-pointer shrink-0"
+                aria-label="বিস্তারিত বন্ধ করুন"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-bold text-white break-words">{selectedProof.jobTitle}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                    selectedProof.status === 'approved'
+                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                      : selectedProof.status === 'rejected'
+                        ? 'bg-rose-950 text-rose-300 border border-rose-800'
+                        : 'bg-amber-950 text-amber-300 border border-amber-800'
+                  }`}>
+                    {selectedProof.status === 'approved' ? '✓ অনুমোদিত ও পেইড' : selectedProof.status === 'rejected' ? '✗ প্রত্যাখ্যাত' : 'পেন্ডিং রিভিউ'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                  <span>রিওয়ার্ড: <strong className="text-emerald-400 font-mono">৳{selectedProof.reward}</strong></span>
+                  <span>সময়: <span className="font-mono text-slate-300">{selectedProof.submittedAt}</span></span>
+                  {selectedProof.archivedAt && (
+                    <span>আর্কাইভ: <span className="font-mono text-slate-300">{selectedProof.archivedAt}</span></span>
+                  )}
+                  {selectedProof.payoutTransactionId && (
+                    <span className="font-mono text-emerald-300">Tx: {selectedProof.payoutTransactionId}</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-slate-300">জমা দেওয়া প্রুভ ও স্ক্রিনশট:</div>
+                {renderStructuredProof(selectedProof)}
+              </div>
+            </div>
+
+            <div className="px-4 py-3 bg-slate-950/90 border-t border-slate-800 flex flex-wrap items-center justify-end gap-2 shrink-0">
+              {selectedProof.status === 'pending' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = selectedProof.id;
+                      playSound('success');
+                      setSelectedProof(null);
+                      onApproveProof(id);
+                    }}
+                    className="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>অনুমোদন ও আর্কাইভ</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = selectedProof.id;
+                      playSound('error');
+                      setSelectedProof(null);
+                      onRejectProof(id);
+                    }}
+                    className="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-rose-600/25 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-600/40 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <XCircle className="w-4 h-4" />
+                    <span>প্রত্যাখ্যান ও আর্কাইভ</span>
+                  </button>
+                </>
+              )}
+              {selectedProof.status === 'rejected' && selectedProof.archived && onArchiveProof && (
+                <button
+                  type="button"
+                  disabled={archivingProofId === selectedProof.id}
+                  onClick={async () => {
+                    const id = selectedProof.id;
+                    setArchivingProofId(id);
+                    playSound('click');
+                    try {
+                      await onArchiveProof(id, false);
+                      setSelectedProof(null);
+                    } finally {
+                      setArchivingProofId(null);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{archivingProofId === selectedProof.id ? 'অপেক্ষা করুন...' : 'পুনরুদ্ধার'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedProof(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+              >
+                বন্ধ করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Proof Screenshot Lightbox Preview Modal */}
+      {previewProofImage && (
+        <div
+          className="fixed inset-0 z-[100] bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPreviewProofImage(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="প্রুভ স্ক্রিনশট প্রিভিউ"
+        >
+          <div
+            className="relative w-full max-w-3xl bg-slate-900 border border-slate-700 rounded-2xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-slate-950 border-b border-slate-800">
+              <div className="flex items-center gap-2 min-w-0">
+                <ImageIcon className="w-4 h-4 text-cyan-400 shrink-0" />
+                <span className="text-sm font-bold text-white truncate">
+                  {previewProofImage.label}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewProofImage(null)}
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white transition-colors cursor-pointer shrink-0"
+                aria-label="বন্ধ করুন"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-3 sm:p-4 bg-slate-950/80 flex items-center justify-center max-h-[80vh] overflow-auto">
+              <img
+                src={previewProofImage.dataUrl}
+                alt={previewProofImage.label}
+                className="max-w-full max-h-[72vh] object-contain rounded-xl border border-slate-800"
+              />
             </div>
           </div>
         </div>

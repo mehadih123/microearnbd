@@ -1,29 +1,51 @@
-import React, { useState } from 'react';
-import { 
-  Briefcase, 
-  Youtube, 
-  Facebook, 
-  Send, 
-  Smartphone, 
-  Star, 
-  ExternalLink, 
-  CheckCircle2, 
-  Clock, 
-  Users, 
-  Sparkles, 
-  Upload, 
-  X,
+import React, { useState, useMemo } from 'react';
+import {
+  Briefcase,
+  Youtube,
+  Facebook,
+  Send,
+  Smartphone,
+  ExternalLink,
+  CheckCircle2,
+  Clock,
+  Users,
+  Sparkles,
+  Upload,
   PlusCircle,
   AlertCircle,
-  Lock
+  Lock,
+  Trash2,
+  Image as ImageIcon
 } from 'lucide-react';
-import { MicroJob, Language, AdsConfig } from '../types';
-import { sanitizeExternalHttpUrl } from '../firebase';
+import {
+  MicroJob,
+  Language,
+  AdsConfig,
+  TaskProofEntry,
+  TaskProofImage
+} from '../types';
+import {
+  sanitizeExternalHttpUrl,
+  checkTransactionIdAlreadyUsed,
+  normalizeTransactionId
+} from '../firebase';
+import {
+  resolveJobProofItems,
+  compressProofImageFile,
+  MAX_PROOF_IMAGES_COUNT
+} from '../utils/proofHelpers';
 import { playSound } from '../utils/audio';
+
+export interface SubmittedProofPayload {
+  proofText: string;
+  proofEntries: TaskProofEntry[];
+  proofImages: TaskProofImage[];
+}
 
 interface MicroJobsSectionProps {
   jobs: MicroJob[];
-  onCompleteJob: (job: MicroJob, proof: string) => Promise<void> | void;
+  submittedJobStatuses?: Record<string, 'pending' | 'approved' | 'rejected'>;
+  onCompleteJob: (job: MicroJob, payload: SubmittedProofPayload) => Promise<void> | void;
   onOpenCreateJob: () => void;
   onShowToast: (msg: string) => void;
   language: Language;
@@ -33,6 +55,7 @@ interface MicroJobsSectionProps {
 
 export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
   jobs,
+  submittedJobStatuses = {},
   onCompleteJob,
   onOpenCreateJob,
   onShowToast,
@@ -47,15 +70,19 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
       : '';
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [activeJob, setActiveJob] = useState<MicroJob | null>(null);
-  const [proofText, setProofText] = useState('');
-  const [usernameProof, setUsernameProof] = useState('');
-  const [trxIdProof, setTrxIdProof] = useState('');
-  const [commentProof, setCommentProof] = useState('');
-  const [customProofText, setCustomProofText] = useState('');
-  const [mockScreenshotName, setMockScreenshotName] = useState<string | null>(null);
+  const [fieldTextValues, setFieldTextValues] = useState<Record<string, string>>({});
+  const [fieldImageValues, setFieldImageValues] = useState<
+    Record<string, { dataUrl: string; fileName: string; sizeKb: number }>
+  >({});
+  const [uploadingFieldId, setUploadingFieldId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [proofError, setProofError] = useState<string | null>(null);
-  const [completedJobIds, setCompletedJobIds] = useState<string[]>([]);
+  const [localSubmittedJobIds, setLocalSubmittedJobIds] = useState<string[]>([]);
+
+  const activeProofItems = useMemo(
+    () => resolveJobProofItems(activeJob, isBn),
+    [activeJob, isBn]
+  );
 
   // Build dynamic filter pills from active jobs while preserving "All Tasks"
   const activeJobs = jobs.filter(j => j.status === 'active');
@@ -93,7 +120,25 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
     return <Briefcase className="w-5 h-5 text-cyan-500" />;
   };
 
+  const getSubmissionStatusForJob = (
+    jobId: string
+  ): 'pending' | 'approved' | 'rejected' | null => {
+    if (submittedJobStatuses[jobId]) return submittedJobStatuses[jobId];
+    if (localSubmittedJobIds.includes(jobId)) return 'pending';
+    return null;
+  };
+
   const handleStartJob = (job: MicroJob) => {
+    const existingStatus = getSubmissionStatusForJob(job.id);
+    if (existingStatus) {
+      playSound('error');
+      const dupMsg = isBn
+        ? 'আপনি ইতিমধ্যে এই মাইক্রো-জবে প্রুফ জমা দিয়েছেন! একই অ্যাকাউন্ট থেকে দ্বিতীয়বার জমা দেওয়া যাবে না।'
+        : 'You have already submitted proof for this micro-job. Duplicate submissions are not allowed.';
+      onShowToast(dupMsg);
+      return;
+    }
+
     if (job.completedSlots >= job.totalSlots) {
       playSound('error');
       onShowToast(
@@ -105,33 +150,74 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
     }
     playSound('click');
     setActiveJob(job);
-    setProofText('');
-    setUsernameProof('');
-    setTrxIdProof('');
-    setCommentProof('');
-    setCustomProofText('');
-    setMockScreenshotName(null);
+    setFieldTextValues({});
+    setFieldImageValues({});
+    setUploadingFieldId(null);
     setProofError(null);
   };
 
-  const handleMockUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      setMockScreenshotName(e.target.files[0].name);
-      if (proofError) setProofError(null);
+  const handleImageProofUpload = async (
+    fieldId: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const currentImageCount = Object.keys(fieldImageValues).length;
+    if (!fieldImageValues[fieldId] && currentImageCount >= MAX_PROOF_IMAGES_COUNT) {
+      playSound('error');
+      setProofError(
+        isBn
+          ? `একটি সাবমিশনে সর্বোচ্চ ${MAX_PROOF_IMAGES_COUNT}টি স্ক্রিনশট আপলোড করা যাবে।`
+          : `Maximum ${MAX_PROOF_IMAGES_COUNT} screenshots allowed per submission.`
+      );
+      return;
+    }
+
+    setProofError(null);
+    setUploadingFieldId(fieldId);
+    try {
+      const compressedDataUrl = await compressProofImageFile(file);
+      const approxKb = Math.max(1, Math.round((compressedDataUrl.length * 0.75) / 1024));
+      setFieldImageValues(prev => ({
+        ...prev,
+        [fieldId]: {
+          dataUrl: compressedDataUrl,
+          fileName: file.name,
+          sizeKb: approxKb
+        }
+      }));
       playSound('click');
+    } catch (err: unknown) {
+      playSound('error');
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : isBn
+            ? 'ছবিটি প্রসেস করতে সমস্যা হয়েছে। অন্য ছবি নির্বাচন করুন।'
+            : 'Could not process image. Please try another screenshot.';
+      setProofError(msg);
+      onShowToast(msg);
+    } finally {
+      setUploadingFieldId(null);
     }
   };
 
-  const usesStructuredProofs = (job: MicroJob | null): boolean =>
-    Boolean(
-      job &&
-        ((Array.isArray(job.proofFields) && job.proofFields.length > 0) ||
-          Boolean(job.customProofLabel?.trim()))
-    );
-
   const handleSubmitProof = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeJob) return;
+    if (!activeJob || isSubmitting || uploadingFieldId) return;
+
+    const existingStatus = getSubmissionStatusForJob(activeJob.id);
+    if (existingStatus) {
+      playSound('error');
+      const dupMsg = isBn
+        ? 'আপনি ইতিমধ্যে এই মাইক্রো-জবে প্রুফ জমা দিয়েছেন! একই অ্যাকাউন্ট থেকে দ্বিতীয়বার জমা দেওয়া যাবে না।'
+        : 'You have already submitted proof for this micro-job.';
+      setProofError(dupMsg);
+      onShowToast(dupMsg);
+      return;
+    }
 
     if (activeJob.completedSlots >= activeJob.totalSlots) {
       playSound('error');
@@ -143,86 +229,100 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
       return;
     }
 
-    let finalProofPayload = '';
+    const missingLabels: string[] = [];
+    const proofEntries: TaskProofEntry[] = [];
+    const proofImages: TaskProofImage[] = [];
+    const compiledLines: string[] = [];
+    const trxIdsToCheck: string[] = [];
 
-    if (usesStructuredProofs(activeJob)) {
-      const requested = activeJob.proofFields || [];
-      const customLabel = (activeJob.customProofLabel || '').trim();
-      const missingFields: string[] = [];
-      const compiledLines: string[] = [];
+    for (const item of activeProofItems) {
+      if (item.type === 'image') {
+        const img = fieldImageValues[item.id];
+        if (!img?.dataUrl) {
+          missingLabels.push(item.label);
+        } else {
+          proofImages.push({
+            label: item.label,
+            dataUrl: img.dataUrl
+          });
+          compiledLines.push(`[${item.label}]: (ছবি সংযুক্ত)`);
+        }
+      } else if (item.type === 'trxId') {
+        const rawVal = (fieldTextValues[item.id] || '').trim();
+        const normalized = normalizeTransactionId(rawVal);
+        if (!normalized || normalized.length < 4) {
+          missingLabels.push(item.label);
+        } else {
+          trxIdsToCheck.push(normalized);
+          proofEntries.push({
+            label: item.label,
+            type: 'trxId',
+            value: normalized
+          });
+          compiledLines.push(`[TrxId]: ${normalized}`);
+        }
+      } else {
+        const val = (fieldTextValues[item.id] || '').trim();
+        if (!val) {
+          missingLabels.push(item.label);
+        } else {
+          proofEntries.push({
+            label: item.label,
+            type: 'text',
+            value: val
+          });
+          compiledLines.push(`[${item.label}]: ${val}`);
+        }
+      }
+    }
 
-      if (requested.includes('username')) {
-        const val = usernameProof.trim();
-        if (!val) {
-          missingFields.push(isBn ? 'ইউজারনেম / আইডি' : 'Username / ID');
-        } else {
-          compiledLines.push(`[ইউজারনেম/আইডি]: ${val}`);
-        }
-      }
-      if (requested.includes('trxId')) {
-        const val = trxIdProof.trim();
-        if (!val) {
-          missingFields.push(isBn ? 'লেনদেন TrxId' : 'Transaction TrxId');
-        } else {
-          compiledLines.push(`[TrxId]: ${val}`);
-        }
-      }
-      if (requested.includes('comment')) {
-        const val = commentProof.trim();
-        if (!val) {
-          missingFields.push(isBn ? 'মন্তব্য / রিভিউ টেক্সট' : 'Comment / Review');
-        } else {
-          compiledLines.push(`[কমেন্ট/রিভিউ]: ${val}`);
-        }
-      }
-      if (customLabel) {
-        const val = customProofText.trim();
-        if (!val) {
-          missingFields.push(customLabel);
-        } else {
-          compiledLines.push(`[${customLabel}]: ${val}`);
-        }
-      }
-      if (requested.includes('screenshot')) {
-        if (!mockScreenshotName) {
-          missingFields.push(isBn ? 'স্ক্রিনশট প্রমাণ' : 'Screenshot');
-        } else {
-          compiledLines.push(`[স্ক্রিনশট]: ${mockScreenshotName}`);
-        }
-      }
+    if (missingLabels.length > 0) {
+      playSound('error');
+      const errMsg = isBn
+        ? `অনুগ্রহ করে প্রয়োজনীয় প্রুভ জমা দিন: ${missingLabels.join(', ')}`
+        : `Please provide required proof: ${missingLabels.join(', ')}`;
+      setProofError(errMsg);
+      onShowToast(errMsg);
+      return;
+    }
 
-      if (missingFields.length > 0) {
-        playSound('error');
-        const errMsg = isBn
-          ? `অনুগ্রহ করে প্রয়োজনীয় প্রমাণ দিন: ${missingFields.join(', ')}`
-          : `Please provide required proof: ${missingFields.join(', ')}`;
-        setProofError(errMsg);
-        onShowToast(errMsg);
-        return;
-      }
-
-      finalProofPayload = compiledLines.join('\n').slice(0, 980);
-    } else {
-      if (!proofText.trim() && !mockScreenshotName) {
-        playSound('error');
-        const errMsg = isBn
-          ? 'দয়া করে আপনার কাজের প্রুফ (ইউজারনেম বা স্ক্রিনশট) জমা দিন!'
-          : 'Please enter your work proof (username or screenshot)!';
-        setProofError(errMsg);
-        onShowToast(errMsg);
-        return;
-      }
-      finalProofPayload = proofText.trim() || mockScreenshotName || 'Proof Submitted';
+    // Check internal duplicate TrxIDs within the same submission
+    if (new Set(trxIdsToCheck).size !== trxIdsToCheck.length) {
+      playSound('error');
+      const errMsg = isBn
+        ? 'একই Transaction ID (TrxID) একাধিকবার দেওয়া যাবে না!'
+        : 'Duplicate Transaction ID detected in the same form!';
+      setProofError(errMsg);
+      onShowToast(errMsg);
+      return;
     }
 
     setProofError(null);
     setIsSubmitting(true);
-    playSound('cash');
 
     try {
+      // Client-side pre-check for duplicate TrxIDs across the entire platform
+      for (const trx of trxIdsToCheck) {
+        const used = await checkTransactionIdAlreadyUsed(trx);
+        if (used) {
+          playSound('error');
+          const dupMsg = isBn
+            ? `এই Transaction ID (${trx}) ইতিমধ্যে ব্যবহৃত হয়েছে! অনুগ্রহ করে নতুন ও সঠিক TrxID দিন।`
+            : `Transaction ID (${trx}) has already been used!`;
+          setProofError(dupMsg);
+          onShowToast(dupMsg);
+          return;
+        }
+      }
+
+      const finalProofText = compiledLines.join('\n').slice(0, 980) || 'Proof Submitted';
       const submittedJob = activeJob;
-      await onCompleteJob(submittedJob, finalProofPayload);
-      setCompletedJobIds(prev => [...prev, submittedJob.id]);
+      await onCompleteJob(submittedJob, {
+        proofText: finalProofText,
+        proofEntries,
+        proofImages
+      });
+      setLocalSubmittedJobIds(prev => (prev.includes(submittedJob.id) ? prev : [...prev, submittedJob.id]));
       setActiveJob(null);
       playSound('success');
     } catch (err: unknown) {
@@ -231,8 +331,8 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
         err instanceof Error && err.message
           ? err.message
           : isBn
-          ? 'প্রুফ জমা দিতে সমস্যা হয়েছে!'
-          : 'Failed to submit proof!';
+            ? 'প্রুফ জমা দিতে সমস্যা হয়েছে!'
+            : 'Failed to submit proof!';
       setProofError(msg);
       onShowToast(msg);
     } finally {
@@ -267,7 +367,6 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
       )}
 
       <div className="w-full px-3.5 pt-5">
-        
         {/* Section Header */}
         <div className="flex flex-col gap-3 mb-6">
           <div>
@@ -279,13 +378,12 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
               {isBn ? 'ছোট ছোট কাজ করে প্রতিদিন আয়' : 'Earn Daily with Simple Micro Tasks'}
             </h2>
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              {isBn 
-                ? 'ইউটিউব, ফেসবুক ও টেলিগ্রাম টাস্ক সম্পূর্ণ করে প্রতি কাজে ১০-৫০৳ আয় করুন অথবা নিজের কাজ পোস্ট করুন।' 
+              {isBn
+                ? 'ইউটিউব, ফেসবুক ও টেলিগ্রাম টাস্ক সম্পূর্ণ করে প্রতি কাজে ১০-৫০৳ আয় করুন অথবা নিজের কাজ পোস্ট করুন।'
                 : 'Complete verified social tasks for ৳10-৳50 each, or post your own tasks!'}
             </p>
           </div>
 
-          {/* Action button */}
           <div className="flex items-center gap-2.5 self-start">
             <button
               onClick={() => {
@@ -350,96 +448,117 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
         ) : (
           <div className="grid grid-cols-1 gap-4 items-stretch">
             {filteredJobs.map((job) => {
-            const isDone = completedJobIds.includes(job.id);
-            const isSlotsFull = job.completedSlots >= job.totalSlots;
-            const progressPercent = Math.min(100, Math.round((job.completedSlots / job.totalSlots) * 100));
+              const subStatus = getSubmissionStatusForJob(job.id);
+              const isDone = subStatus !== null;
+              const isSlotsFull = job.completedSlots >= job.totalSlots;
+              const progressPercent = Math.min(100, Math.round((job.completedSlots / job.totalSlots) * 100));
 
-            return (
-              <div
-                key={job.id}
-                className={`glass-card p-5 rounded-2xl border transition-all duration-300 flex flex-col justify-between ${
-                  isDone 
-                    ? 'border-emerald-300 dark:border-emerald-800/80 bg-emerald-50/20' 
-                    : 'border-slate-200/80 dark:border-slate-800 hover:border-cyan-500/50 hover:shadow-lg'
-                }`}
-              >
-                <div>
-                  {/* Platform & Reward Badge */}
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
-                        {getPlatformIcon(job.category)}
-                      </div>
-                      <span className="text-sm font-bold text-slate-700 dark:text-slate-300 truncate">
-                        {job.platform}
-                      </span>
-                      {job.isUserGenerated && (
-                        <span className="text-xs px-2 py-0.5 rounded bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 font-bold shrink-0">
-                          User Job
+              return (
+                <div
+                  key={job.id}
+                  className={`glass-card p-5 rounded-2xl border transition-all duration-300 flex flex-col justify-between ${
+                    isDone
+                      ? 'border-emerald-300 dark:border-emerald-800/80 bg-emerald-50/20'
+                      : 'border-slate-200/80 dark:border-slate-800 hover:border-cyan-500/50 hover:shadow-lg'
+                  }`}
+                >
+                  <div>
+                    {/* Platform & Reward Badge */}
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
+                          {getPlatformIcon(job.category)}
+                        </div>
+                        <span className="text-sm font-bold text-slate-700 dark:text-slate-300 truncate">
+                          {job.platform}
                         </span>
-                      )}
+                        {job.isUserGenerated && (
+                          <span className="text-xs px-2 py-0.5 rounded bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 font-bold shrink-0">
+                            User Job
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Reward Badge */}
+                      <div className="px-3 py-1 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-extrabold text-sm shadow-sm flex items-center gap-1 shrink-0 tabular-nums">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                        <span>{isBn ? `রিওয়ার্ড: ৳${job.reward}` : `Reward: ৳${job.reward}`}</span>
+                      </div>
                     </div>
 
-                    {/* Reward Badge */}
-                    <div className="px-3 py-1 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-extrabold text-sm shadow-sm flex items-center gap-1 shrink-0 tabular-nums">
-                      <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                      <span>{isBn ? `রিওয়ার্ড: ৳${job.reward}` : `Reward: ৳${job.reward}`}</span>
+                    {/* Title */}
+                    <h3 className="font-bold text-base sm:text-lg text-slate-900 dark:text-white leading-snug">
+                      {job.title}
+                    </h3>
+
+                    {/* Time & Slots Info */}
+                    <div className="mt-4 flex items-center justify-between text-xs sm:text-sm text-slate-600 dark:text-slate-400 tabular-nums">
+                      <div className="flex items-center gap-1.5">
+                        <Clock className="w-4 h-4 text-cyan-500" />
+                        <span>{isBn ? `সময়: ${job.estimatedTime}` : `Time: ${job.estimatedTime}`}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Users className="w-4 h-4 text-slate-400" />
+                        <span>{job.completedSlots}/{job.totalSlots} {isBn ? 'সম্পন্ন' : 'done'}</span>
+                      </div>
+                    </div>
+
+                    {/* Progress Bar */}
+                    <div className="mt-2.5 w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-cyan-500 to-emerald-500 rounded-full"
+                        style={{ width: `${progressPercent}%` }}
+                      />
                     </div>
                   </div>
 
-                  {/* Title */}
-                  <h3 className="font-bold text-base sm:text-lg text-slate-900 dark:text-white leading-snug">
-                    {job.title}
-                  </h3>
-
-                  {/* Time & Slots Info */}
-                  <div className="mt-4 flex items-center justify-between text-xs sm:text-sm text-slate-600 dark:text-slate-400 tabular-nums">
-                    <div className="flex items-center gap-1.5">
-                      <Clock className="w-4 h-4 text-cyan-500" />
-                      <span>{isBn ? `সময়: ${job.estimatedTime}` : `Time: ${job.estimatedTime}`}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <Users className="w-4 h-4 text-slate-400" />
-                      <span>{job.completedSlots}/{job.totalSlots} {isBn ? 'সম্পন্ন' : 'done'}</span>
-                    </div>
-                  </div>
-
-                  {/* Progress Bar */}
-                  <div className="mt-2.5 w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                    <div 
-                      className="h-full bg-gradient-to-r from-cyan-500 to-emerald-500 rounded-full"
-                      style={{ width: `${progressPercent}%` }}
-                    />
+                  {/* Button */}
+                  <div className="mt-5 pt-3.5 border-t border-slate-100 dark:border-slate-800/80">
+                    {isDone ? (
+                      <div
+                        className={`w-full py-2.5 px-3 rounded-xl text-sm font-bold flex items-center justify-center gap-1.5 ${
+                          subStatus === 'approved'
+                            ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                            : subStatus === 'rejected'
+                              ? 'bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'
+                              : 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span>
+                          {subStatus === 'approved'
+                            ? isBn
+                              ? 'ইতিমধ্যে অনুমোদিত ও পেইড'
+                              : 'Already Approved & Paid'
+                            : subStatus === 'rejected'
+                              ? isBn
+                                ? 'ইতিমধ্যে জমা হয়েছে (প্রত্যাখ্যাত)'
+                                : 'Already Submitted (Rejected)'
+                              : isBn
+                                ? 'ইতিমধ্যে জমা দিয়েছেন (যাচাই চলছে)'
+                                : 'Already Submitted (Pending Review)'}
+                        </span>
+                      </div>
+                    ) : isSlotsFull ? (
+                      <div className="w-full py-2.5 px-3 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-sm font-bold flex items-center justify-center gap-1.5 cursor-not-allowed">
+                        <Lock className="w-4 h-4 text-amber-500" />
+                        <span>{isBn ? 'স্লট পূর্ণ (লকড)' : 'Slots Full (Locked)'}</span>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => handleStartJob(job)}
+                        className="w-full py-2.5 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white font-bold text-sm shadow-md shadow-cyan-600/20 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                      >
+                        <Briefcase className="w-4 h-4" />
+                        <span>{isBn ? 'কাজ শুরু করুন ও প্রমাণ দিন' : 'Start Task & Submit Proof'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
-
-                {/* Button */}
-                <div className="mt-5 pt-3.5 border-t border-slate-100 dark:border-slate-800/80">
-                  {isDone ? (
-                    <div className="w-full py-2.5 px-3 rounded-xl bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-sm font-bold flex items-center justify-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span>{isBn ? 'প্রমাণ জমা হয়েছে' : 'Proof Submitted'}</span>
-                    </div>
-                  ) : isSlotsFull ? (
-                    <div className="w-full py-2.5 px-3 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-sm font-bold flex items-center justify-center gap-1.5 cursor-not-allowed">
-                      <Lock className="w-4 h-4 text-amber-500" />
-                      <span>{isBn ? 'স্লট পূর্ণ (লকড)' : 'Slots Full (Locked)'}</span>
-                    </div>
-                  ) : (
-                    <button
-                      onClick={() => handleStartJob(job)}
-                      className="w-full py-2.5 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white font-bold text-sm shadow-md shadow-cyan-600/20 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                    >
-                      <Briefcase className="w-4 h-4" />
-                      <span>{isBn ? 'কাজ শুরু করুন ও প্রমাণ দিন' : 'Start Task & Submit Proof'}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+              );
+            })}
+          </div>
+        )}
 
         {/* POLICY-SAFE SPONSORED SMART LINK SLOT (Below Micro-Jobs list) */}
         {activeSmartLinkUrl && (
@@ -467,11 +586,10 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
           </div>
         )}
 
-        {/* Task Modal */}
+        {/* Task Submission Modal */}
         {activeJob && (
           <div className="fixed inset-0 z-[70] flex items-start justify-center pt-[calc(env(safe-area-inset-top,0px)+1rem)] pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] px-3 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200 overflow-y-auto">
             <div className="relative my-auto w-full max-w-[436px] max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px))] flex flex-col bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-              
               <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 shrink-0 gap-2">
                 <div className="flex items-center gap-2">
                   {getPlatformIcon(activeJob.category)}
@@ -527,154 +645,142 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
                   <ExternalLink className="w-4 h-4 text-cyan-500" />
                 </a>
 
-                {/* Dynamic Proof Form */}
-                <form onSubmit={handleSubmitProof} className="space-y-3.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  {usesStructuredProofs(activeJob) ? (
-                    <>
-                      <div className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                        {isBn ? 'প্রয়োজনীয় প্রমাণ জমা দিন:' : 'Required Proof Fields:'}
-                      </div>
+                {/* Dynamic Intelligent Proof Submission Form */}
+                <form onSubmit={handleSubmitProof} className="space-y-3.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <div>
+                    <h5 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                      {isBn ? 'প্রয়োজনীয় প্রুভ জমা দিন' : 'Submit Required Proofs'}
+                    </h5>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {isBn
+                        ? 'নিচের প্রতিটি নির্ধারিত প্রমাণ সঠিকভাবে পূরণ করে জমা দিন।'
+                        : 'Complete each requested proof field below accurately.'}
+                    </p>
+                  </div>
 
-                      {(activeJob.proofFields || []).includes('username') && (
-                        <div>
-                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                            {isBn ? 'ইউজারনেম / আইডি *' : 'Username / ID *'}
+                  {activeProofItems.map((item) => {
+                    if (item.type === 'image') {
+                      const uploaded = fieldImageValues[item.id];
+                      const isUploadingThis = uploadingFieldId === item.id;
+                      return (
+                        <div key={item.id} className="space-y-1.5">
+                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300">
+                            {item.label} *
+                          </label>
+
+                          {uploaded ? (
+                            <div className="p-2.5 rounded-2xl border border-cyan-400/70 dark:border-cyan-700 bg-cyan-50/40 dark:bg-slate-800/70 space-y-2">
+                              <img
+                                src={uploaded.dataUrl}
+                                alt={item.label}
+                                className="w-full max-h-56 rounded-xl object-contain bg-slate-950/80 border border-slate-200 dark:border-slate-700"
+                              />
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <div className="flex items-center gap-1.5 min-w-0 text-slate-700 dark:text-slate-200">
+                                  <ImageIcon className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+                                  <span className="truncate font-semibold">{uploaded.fileName}</span>
+                                  <span className="text-[10px] text-slate-500 shrink-0 font-mono">
+                                    ({uploaded.sizeKb} KB)
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <label className="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 font-bold text-[11px] cursor-pointer hover:opacity-90">
+                                    {isBn ? 'পরিবর্তন' : 'Change'}
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="hidden"
+                                      onChange={(e) => handleImageProofUpload(item.id, e)}
+                                    />
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      playSound('click');
+                                      setFieldImageValues(prev => {
+                                        const next = { ...prev };
+                                        delete next[item.id];
+                                        return next;
+                                      });
+                                    }}
+                                    className="p-1.5 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-300 cursor-pointer"
+                                    aria-label="ছবি মুছুন"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <label className="flex flex-col items-center justify-center gap-2 p-5 rounded-2xl border-2 border-dashed border-cyan-400/80 dark:border-cyan-700 bg-cyan-50/40 dark:bg-slate-800/40 hover:bg-cyan-50 dark:hover:bg-slate-800 cursor-pointer text-center transition-colors">
+                              <div className="w-10 h-10 rounded-xl bg-cyan-100 dark:bg-cyan-950/80 text-cyan-600 dark:text-cyan-400 flex items-center justify-center">
+                                <Upload className="w-5 h-5" />
+                              </div>
+                              <span className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                                {isUploadingThis
+                                  ? isBn
+                                    ? 'ছবি প্রসেস হচ্ছে...'
+                                    : 'Processing image...'
+                                  : isBn
+                                    ? 'ক্লিক করে স্কিনশট ছবি আপলোড করুন'
+                                    : 'Click to upload screenshot image'}
+                              </span>
+                              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                JPG, PNG, WEBP
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                disabled={isUploadingThis}
+                                className="hidden"
+                                onChange={(e) => handleImageProofUpload(item.id, e)}
+                              />
+                            </label>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    if (item.type === 'trxId') {
+                      return (
+                        <div key={item.id} className="space-y-1.5">
+                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300">
+                            {item.label} *
                           </label>
                           <input
                             type="text"
                             required
-                            placeholder={isBn ? 'আপনার ইউজারনেম বা চ্যানেলের নাম লিখুন...' : 'Enter your username or channel ID...'}
-                            value={usernameProof}
+                            placeholder={isBn ? 'আপনার ইউনিক Transaction ID (TrxID) লিখুন...' : 'Enter unique Transaction ID (TrxID)...'}
+                            value={fieldTextValues[item.id] || ''}
                             onChange={(e) => {
-                              setUsernameProof(e.target.value);
+                              setFieldTextValues(prev => ({ ...prev, [item.id]: e.target.value }));
                               if (proofError) setProofError(null);
                             }}
-                            className="w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
+                            className="w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm font-mono uppercase rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
                           />
                         </div>
-                      )}
+                      );
+                    }
 
-                      {(activeJob.proofFields || []).includes('trxId') && (
-                        <div>
-                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                            {isBn ? 'লেনদেন TrxId *' : 'Transaction TrxId *'}
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            placeholder={isBn ? 'লেনদেনের TrxId লিখুন...' : 'Enter transaction TrxId...'}
-                            value={trxIdProof}
-                            onChange={(e) => {
-                              setTrxIdProof(e.target.value);
-                              if (proofError) setProofError(null);
-                            }}
-                            className="w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
-                          />
-                        </div>
-                      )}
-
-                      {(activeJob.proofFields || []).includes('comment') && (
-                        <div>
-                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                            {isBn ? 'মন্তব্য / রিভিউ টেক্সট *' : 'Comment / Review Text *'}
-                          </label>
-                          <textarea
-                            rows={2}
-                            required
-                            placeholder={isBn ? 'আপনি যে কমেন্ট বা রিভিউ লিখেছেন তা এখানে দিন...' : 'Paste your comment or review text...'}
-                            value={commentProof}
-                            onChange={(e) => {
-                              setCommentProof(e.target.value);
-                              if (proofError) setProofError(null);
-                            }}
-                            className="w-full px-3.5 py-2.5 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
-                          />
-                        </div>
-                      )}
-
-                      {activeJob.customProofLabel?.trim() && (
-                        <div>
-                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                            {activeJob.customProofLabel.trim()} *
-                          </label>
-                          <textarea
-                            rows={2}
-                            required
-                            placeholder={
-                              isBn
-                                ? `এখানে আপনার প্রমাণ লিখুন: ${activeJob.customProofLabel.trim()}`
-                                : `Enter required proof: ${activeJob.customProofLabel.trim()}`
-                            }
-                            value={customProofText}
-                            onChange={(e) => {
-                              setCustomProofText(e.target.value);
-                              if (proofError) setProofError(null);
-                            }}
-                            className="w-full px-3.5 py-2.5 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
-                          />
-                        </div>
-                      )}
-
-                      {(activeJob.proofFields || []).includes('screenshot') && (
-                        <div>
-                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                            {isBn ? 'স্ক্রিনশট প্রমাণ *' : 'Screenshot Proof *'}
-                          </label>
-                          <label className="flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed border-cyan-400 dark:border-cyan-700 bg-cyan-50/40 dark:bg-slate-800/40 hover:bg-cyan-50 dark:hover:bg-slate-800 cursor-pointer text-sm text-slate-700 dark:text-slate-200 font-medium">
-                            <Upload className="w-4 h-4 text-cyan-500" />
-                            <span>
-                              {mockScreenshotName
-                                ? mockScreenshotName
-                                : isBn
-                                  ? 'ক্লিক করে স্ক্রিনশট ছবি আপলোড করুন'
-                                  : 'Click to upload screenshot'}
-                            </span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={handleMockUpload}
-                            />
-                          </label>
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <div>
-                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                          {isBn ? 'কাজের প্রমাণ (Proof Submission) *' : 'Proof Submission *'}
+                    return (
+                      <div key={item.id} className="space-y-1.5">
+                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-300">
+                          {item.label} *
                         </label>
-                        <textarea
-                          rows={3}
-                          required={!mockScreenshotName}
-                          placeholder={activeJob.proofPlaceholder}
-                          value={proofText}
+                        <input
+                          type="text"
+                          required
+                          placeholder=""
+                          value={fieldTextValues[item.id] || ''}
                           onChange={(e) => {
-                            setProofText(e.target.value);
+                            setFieldTextValues(prev => ({ ...prev, [item.id]: e.target.value }));
                             if (proofError) setProofError(null);
                           }}
-                          className="w-full px-3.5 py-2.5 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
+                          className="w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-cyan-500"
                         />
                       </div>
-
-                      <div>
-                        <label className="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                          {isBn ? 'স্ক্রিনশট আপলোড (ঐচ্ছিক)' : 'Upload Screenshot (Optional)'}
-                        </label>
-                        <label className="flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 hover:bg-slate-100 cursor-pointer text-sm text-slate-500">
-                          <Upload className="w-4 h-4 text-cyan-500" />
-                          <span>{mockScreenshotName ? mockScreenshotName : (isBn ? 'ক্লিক করে স্ক্রিনশট ফাইল দিন' : 'Select Screenshot')}</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={handleMockUpload}
-                          />
-                        </label>
-                      </div>
-                    </>
-                  )}
+                    );
+                  })}
 
                   {proofError && (
                     <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs sm:text-sm text-rose-600 dark:text-rose-300 flex items-center gap-2">
@@ -693,7 +799,7 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
                     </button>
                     <button
                       type="submit"
-                      disabled={isSubmitting}
+                      disabled={isSubmitting || Boolean(uploadingFieldId)}
                       className="flex-[2] py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white font-bold text-sm shadow-md shadow-cyan-600/20 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       {isSubmitting ? (
@@ -701,18 +807,16 @@ export const MicroJobsSection: React.FC<MicroJobsSectionProps> = ({
                       ) : (
                         <>
                           <CheckCircle2 className="w-4 h-4" />
-                          <span>{isBn ? `প্রুফ জমা দিন (রিওয়ার্ড ৳${activeJob.reward})` : `Submit Proof (৳${activeJob.reward})`}</span>
+                          <span>{isBn ? 'প্রুফ জমা দিন' : 'Submit Proof'}</span>
                         </>
                       )}
                     </button>
                   </div>
                 </form>
-
               </div>
             </div>
           </div>
         )}
-
       </div>
     </section>
   );

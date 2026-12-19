@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
   collection,
@@ -702,6 +702,9 @@ export default function App() {
             proofFields: Array.isArray(data.proofFields)
               ? (data.proofFields as MicroJob['proofFields'])
               : undefined,
+            requiredProofs: Array.isArray(data.requiredProofs)
+              ? (data.requiredProofs as MicroJob['requiredProofs'])
+              : undefined,
             customProofLabel: data.customProofLabel as string | undefined,
             targetUrl: (data.targetUrl as string) || 'https://youtube.com',
             isUserGenerated: Boolean(data.isUserGenerated),
@@ -1168,6 +1171,9 @@ export default function App() {
                 proofPlaceholder: (data.proofPlaceholder as string) || '',
                 proofFields: Array.isArray(data.proofFields)
                   ? (data.proofFields as MicroJob['proofFields'])
+                  : undefined,
+                requiredProofs: Array.isArray(data.requiredProofs)
+                  ? (data.requiredProofs as MicroJob['requiredProofs'])
                   : undefined,
                 customProofLabel: data.customProofLabel as string | undefined,
                 targetUrl: (data.targetUrl as string) || 'https://youtube.com',
@@ -1903,7 +1909,26 @@ export default function App() {
     showToast(`সকল (${count} টি) মাইক্রো-টাস্ক ডেটাবেস থেকে পরিষ্কার করা হয়েছে।`);
   };
 
-  const handleCompleteJob = async (job: MicroJob, proof: string) => {
+  const submittedJobStatuses = useMemo<Record<string, 'pending' | 'approved' | 'rejected'>>(() => {
+    const uid = auth.currentUser?.uid || currentUser?.id;
+    if (!uid) return {};
+    const map: Record<string, 'pending' | 'approved' | 'rejected'> = {};
+    for (const p of proofs) {
+      if ((p.submitterUserId || p.workerId) === uid && p.jobId) {
+        map[p.jobId] = p.status;
+      }
+    }
+    return map;
+  }, [proofs, currentUser?.id]);
+
+  const handleCompleteJob = async (
+    job: MicroJob,
+    payload: {
+      proofText: string;
+      proofEntries?: TaskProofSubmission['proofEntries'];
+      proofImages?: TaskProofSubmission['proofImages'];
+    }
+  ) => {
     if (!currentUser || !auth.currentUser) {
       setAuthModalOpen(true);
       const loginMsg = 'কাজের প্রুফ জমা দিতে আগে লগইন করুন!';
@@ -1912,20 +1937,27 @@ export default function App() {
     }
 
     try {
+      const uid = auth.currentUser.uid;
       const newProof: TaskProofSubmission = {
-        id: 'prf-' + Date.now(),
+        id: `${job.id}_${uid}`,
         jobId: job.id,
         jobTitle: job.title,
-        workerId: auth.currentUser.uid,
-        submitterUserId: auth.currentUser.uid,
+        workerId: uid,
+        submitterUserId: uid,
         workerName: currentUser.name,
         workerPhone: currentUser.phone || currentUser.email || 'N/A',
         reward: job.reward,
-        proofText: proof,
+        proofText: payload.proofText,
+        ...(payload.proofEntries && payload.proofEntries.length > 0
+          ? { proofEntries: payload.proofEntries }
+          : {}),
+        ...(payload.proofImages && payload.proofImages.length > 0
+          ? { proofImages: payload.proofImages }
+          : {}),
         submittedAt: 'এইমাত্র',
         status: 'pending'
       };
-      const { verifiedReward } = await createFirestoreTaskProof(newProof, auth.currentUser.uid);
+      const { verifiedReward } = await createFirestoreTaskProof(newProof, uid);
       showToast(`আপনার কাজের প্রুফ জমা হয়েছে! এডমিন যাচাইয়ের পর ৳${verifiedReward} রিওয়ার্ড যোগ হবে।`);
     } catch (err: unknown) {
       playSound('error');
@@ -1965,7 +1997,7 @@ export default function App() {
     }
     try {
       await adminRejectTaskProofAtomic(proofId);
-      showToast('প্রমাণটি প্রত্যাখ্যান করা হয়েছে');
+      showToast('প্রমাণটি প্রত্যাখ্যান ও আর্কাইভ করা হয়েছে!');
     } catch (err: unknown) {
       playSound('error');
       const msg = err instanceof Error && err.message && !err.message.startsWith('{')
@@ -2447,6 +2479,7 @@ export default function App() {
             <MicroJobsSection
               key={currentUser?.id || 'guest'}
               jobs={jobs}
+              submittedJobStatuses={submittedJobStatuses}
               onCompleteJob={handleCompleteJob}
               onOpenCreateJob={() => setCreateJobModalOpen(true)}
               onClose={() => handleSelectTab('home')}
